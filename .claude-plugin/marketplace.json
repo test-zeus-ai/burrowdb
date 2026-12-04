@@ -1,0 +1,17 @@
+{
+  "name": "burrowdb",
+  "description": "Plugins for burrowDB, PocketBase on PostgreSQL that scales horizontally.",
+  "owner": {
+    "name": "TestZeus",
+    "url": "https://github.com/test-zeus-ai/burrowdb"
+  },
+  "plugins": [
+    {
+      "name": "burrowdb",
+      "source": "./",
+      "description": "Skills for setting up burrowDB, connecting apps, schema and data, migrating from PocketBase, operations and hooks at scale, plus the burrowDB MCP server.",
+      "category": "development",
+      "homepage": "https://github.com/test-zeus-ai/burrowdb/blob/main/docs/guide/coding-agents.md"
+    }
+  ]
+}

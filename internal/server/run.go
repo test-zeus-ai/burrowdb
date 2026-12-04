@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/jsvm"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 )
@@ -47,11 +50,28 @@ func RunEngine(args []string) error {
 	})
 
 	Install(app, role)
+	if migrating {
+		// The migrate step is the one process that writes settings and the first superuser from the
+		// environment; it runs once per deploy, before any replica serves.
+		app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
+			changed, err := ApplySettingsFromEnv(e.App)
+			if len(changed) > 0 {
+				fmt.Fprintln(os.Stderr, "settings from environment:", strings.Join(changed, ", "))
+			}
+			return errors.Join(err, e.Next())
+		})
+	}
 
+	before := -1
+	if migrating {
+		before = appliedMigrations()
+	}
 	if err := app.Start(); err != nil {
 		return err
 	}
-	if migrating {
+	// Pooled server connections keep statements described against the old tables: have pgbouncer replace them,
+	// but only when this step changed something (every pod runs the step as an init container).
+	if migrating && appliedMigrations() != before {
 		for _, err := range ReconnectPoolers(context.Background()) {
 			fmt.Fprintln(os.Stderr, "warning: pgbouncer RECONNECT:", err)
 		}

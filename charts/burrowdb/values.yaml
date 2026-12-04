@@ -1,0 +1,135 @@
+# burrowDB Helm values. The defaults expect an external PostgreSQL and S3-compatible storage (production);
+# values-local.yaml runs both inside the cluster for kind and other test clusters.
+
+image:
+  repository: ghcr.io/test-zeus-ai/burrowdb
+  tag: ""            # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# API replicas: serve REST, the dashboard and realtime. No cron jobs run here.
+api:
+  replicas: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    minAvailable: 1
+  # Seconds a stopping pod keeps serving before SIGTERM, so the Service drops it first.
+  preStopSleepSeconds: 10
+  terminationGracePeriodSeconds: 45
+
+# Cron workers: run cron jobs (each tick once across the cluster) and serve only health and metrics.
+worker:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls: []
+
+# PostgreSQL. burrowDB uses two databases (data and auxiliary/logs) and creates them on the first migrate step
+# when its user may (createDatabases). The direct connection carries DDL, LISTEN/NOTIFY and backups; everything
+# else goes through pgbouncer when it is enabled.
+postgres:
+  host: ""                    # e.g. mydb.xxxx.eu-west-1.rds.amazonaws.com
+  port: 5432
+  user: burrow
+  password: ""
+  existingSecret: ""          # Secret with key postgres-password
+  sslmode: require
+  dataDB: burrow_data
+  auxDB: burrow_aux
+  createDatabases: true
+  # In-cluster PostgreSQL for tests and kind (not for production).
+  bundled:
+    enabled: false
+    image: postgres:17-alpine
+    storage: 5Gi
+    storageClass: ""
+
+pgbouncer:
+  enabled: true
+  replicas: 2
+  image: edoburu/pgbouncer:v1.23.0-p1
+  defaultPoolSize: 20
+  maxDbConnections: 80        # per pgbouncer replica: keep replicas x this under max_connections
+  maxClientConn: 2000
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+# Files and backups on S3-compatible storage. Needed with more than one replica.
+s3:
+  endpoint: ""                # empty for AWS S3; https://storage.googleapis.com for GCS (HMAC keys)
+  bucket: ""
+  region: us-east-1
+  accessKey: ""
+  secret: ""
+  existingSecret: ""          # Secret with keys s3-access-key, s3-secret
+  forcePathStyle: false
+  # In-cluster MinIO for tests and kind (not for production).
+  bundled:
+    enabled: false
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r3
+    storage: 5Gi
+    storageClass: ""
+
+backups:
+  cron: "0 3 * * *"
+  maxKeep: 7
+  bucket: ""                  # defaults to s3.bucket; backups then live under the bucket's pb_backups/ prefix
+
+smtp:
+  host: ""
+  port: 587
+  username: ""
+  password: ""
+  existingSecret: ""          # Secret with key smtp-password
+  tls: false
+
+appName: ""
+appURL: ""                    # public URL, used in mail links
+senderAddress: ""
+senderName: ""
+
+# First superuser, created by the migrate step if it does not exist. Never resets an existing password.
+superuser:
+  email: ""
+  password: ""                # generated (and kept across upgrades) when empty and email is set
+  existingSecret: ""          # Secret with key superuser-password
+
+# Encrypts settings secrets at rest (32 characters). Generated and kept across upgrades when empty.
+encryptionKey: ""
+
+# JS hooks and migrations, by file name, mounted at /pb_hooks and /pb_migrations.
+hooks: {}
+migrations: {}
+
+readRetryBudget: 3s
+extraEnv: []
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+serviceAccount:
+  create: true
+  annotations: {}             # e.g. eks.amazonaws.com/role-arn for S3 through IRSA
+metrics:
+  serviceMonitor:
+    enabled: false

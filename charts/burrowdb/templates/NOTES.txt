@@ -1,0 +1,16 @@
+burrowDB {{ .Chart.AppVersion }} is installed as {{ include "burrowdb.fullname" . }} in {{ .Release.Namespace }}.
+
+  API replicas: {{ .Values.api.replicas }}   cron workers: {{ .Values.worker.replicas }}   pgbouncer: {{ if .Values.pgbouncer.enabled }}{{ .Values.pgbouncer.replicas }}{{ else }}off{{ end }}
+
+Reach it:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "burrowdb.fullname" . }} 8090:{{ .Values.service.port }}
+  open http://127.0.0.1:8090/_/
+{{- if .Values.superuser.email }}
+
+Superuser {{ .Values.superuser.email }}, password:
+  kubectl -n {{ .Release.Namespace }} get secret {{ .Values.superuser.existingSecret | default (include "burrowdb.secret" .) }} -o jsonpath='{.data.superuser-password}' | base64 -d
+{{- end }}
+{{- if and (gt (int .Values.api.replicas) 1) (not (include "burrowdb.s3Configured" .)) }}
+
+WARNING: more than one API replica without S3-compatible storage: uploaded files land on one pod only.
+{{- end }}

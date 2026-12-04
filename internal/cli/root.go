@@ -114,7 +114,7 @@ func newRoot() *cobra.Command {
 		newCollectionsCmd(), newRecordsCmd(), newFilesCmd(), newRealtimeCmd(),
 		newBackupCmd(), newSQLCmd(), newLogsCmd(), newSettingsCmd(),
 		newUpCmd(), newDownCmd(), newMCPCmd(), newSkillsCmd(),
-		newMigrateFromPocketBaseCmd(), newExportToSQLiteCmd(),
+		newMigrateFromPocketBaseCmd(), newExportToSQLiteCmd(), newAPICmd(),
 	)
 	return root
 }
@@ -131,6 +131,10 @@ func printJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func printJSONCompact(v any) error {
+	return json.NewEncoder(os.Stdout).Encode(v)
 }
 
 func isTerminal() bool {

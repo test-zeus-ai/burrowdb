@@ -144,3 +144,26 @@ func ReconnectPoolers(ctx context.Context) []error {
 	}
 	return errs
 }
+
+// appliedMigrations counts the data database's applied migrations on the direct connection (-1 when unknown,
+// e.g. before the first migration created the table).
+func appliedMigrations() int {
+	direct := firstEnv("POSTGRES_DIRECT_URL", "POSTGRES_URL")
+	u, err := url.Parse(direct)
+	if err != nil || direct == "" {
+		return -1
+	}
+	u.Path = "/" + os.Getenv("POSTGRES_DATA_DB")
+	db, err := sql.Open("pgx", u.String())
+	if err != nil {
+		return -1
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	n := -1
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM "_migrations"`).Scan(&n); err != nil {
+		return -1
+	}
+	return n
+}

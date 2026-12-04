@@ -60,6 +60,15 @@ func Install(app *pocketbase.PocketBase, role Role) *Cluster {
 					return re.Next()
 				})
 			}
+			if role == RoleAll {
+				changed, err := ApplySettingsFromEnv(e.App)
+				if err != nil {
+					return fmt.Errorf("burrowDB: settings from environment: %w", err)
+				}
+				if len(changed) > 0 {
+					e.App.Logger().Info("burrowDB: settings from environment", "changed", changed)
+				}
+			}
 			if role != RoleAll && !e.App.Settings().S3.Enabled {
 				e.App.Logger().Warn("burrowDB: files are on local disk while running as a cluster role; " +
 					"enable S3-compatible storage so every replica sees the same files")

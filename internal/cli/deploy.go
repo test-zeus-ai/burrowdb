@@ -49,7 +49,7 @@ func newUpCmd() *cobra.Command {
   k8s     the Helm chart on an existing cluster (--kube-context is required, never the current context)
   aws     Terraform: VPC, EKS, RDS PostgreSQL, S3, then the Helm chart (plan only unless --apply --yes)
   gcp     Terraform: VPC, GKE, Cloud SQL, GCS (S3 interoperability), then the Helm chart (plan unless --apply --yes)
-  azure   Terraform: VNet, AKS, Flexible Server, MinIO gateway or S3-compatible storage (plan unless --apply --yes)`,
+  azure   Terraform: VNet, AKS, Flexible Server, in-cluster MinIO for files (Blob has no S3 API) (plan unless --apply --yes)`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch args[0] {
@@ -246,11 +246,10 @@ func upLocal(f *upFlags) error {
 		env["BURROW_IMAGE"] = image
 	}
 	os.Setenv("BURROW_IMAGE", env["BURROW_IMAGE"])
-	pull := []string{"compose", "-p", "burrowdb", "up", "-d", "--wait", "--scale", "api=" + fmt.Sprint(f.replicas)}
-	if env["BURROW_IMAGE"] == "burrowdb:local" {
-		pull = append(pull, "--pull", "never")
-	}
-	if err := run(dir, "docker", pull...); err != nil {
+	// --renew-anon-volumes: /data in the burrow containers is scratch space; a recreated container must not
+	// inherit an old one (with another owner) from a previous image.
+	// The default pull policy fetches only missing images, so a local --source build is used as is.
+	if err := run(dir, "docker", "compose", "-p", "burrowdb", "up", "-d", "--wait", "--renew-anon-volumes", "--scale", "api="+fmt.Sprint(f.replicas)); err != nil {
 		return err
 	}
 	base := "http://127.0.0.1:" + env["BURROW_PORT"]
@@ -339,7 +338,7 @@ func upKind(f *upFlags) error {
 		"context":   "kind-burrowdb",
 		"namespace": f.namespace,
 		"next":      fmt.Sprintf("kubectl --context kind-burrowdb -n %s port-forward svc/%s 8090:80", f.namespace, f.release),
-		"superuser": fmt.Sprintf("kubectl --context kind-burrowdb -n %s get secret %s-superuser -o jsonpath='{.data.password}' | base64 -d", f.namespace, f.release),
+		"superuser": fmt.Sprintf("kubectl --context kind-burrowdb -n %s get secret %s -o jsonpath='{.data.superuser-password}' | base64 -d", f.namespace, chartFullname(f.release)),
 	})
 }
 
@@ -362,7 +361,7 @@ func upK8s(f *upFlags) error {
 		return err
 	}
 	if len(f.values) == 0 {
-		return usageError{"pass --values with at least postgres.url (or postgres.existingSecret) and s3 settings; see charts/burrowdb/values.yaml"}
+		return usageError{"pass --values with at least postgres.host and postgres.password (or postgres.existingSecret) and s3 settings; see charts/burrowdb/values.yaml"}
 	}
 	if err := helmInstall(f, f.kubeContext, filepath.Join(dir, "chart"), imageSet(image)...); err != nil {
 		return err
@@ -402,4 +401,12 @@ func upCloud(target string, f *upFlags) error {
 	}
 	out, _ := exec.Command("terraform", "-chdir="+dir, "output", "-json").Output()
 	return emit(map[string]any{"applied": true, "dir": dir, "outputs": string(out)})
+}
+
+// chartFullname mirrors the chart's burrowdb.fullname: the release name when it already contains "burrowdb".
+func chartFullname(release string) string {
+	if strings.Contains(release, "burrowdb") {
+		return release
+	}
+	return release + "-burrowdb"
 }

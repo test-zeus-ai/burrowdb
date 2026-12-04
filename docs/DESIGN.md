@@ -1,6 +1,69 @@
 # burrowDB design
 
-Status: draft for review (TES-2414). Last updated 2026-12-04.
+Status: v0.1.0 design, with the deviations listed under "As built". Last updated 2026-12-05.
+
+## As built (0.1.0)
+
+This document is the design as proposed. The code differs in the places below; where they disagree,
+the code and [the user guide](guide/index.md) are right. Everything not listed here was built as
+described, or is a detail the guide covers.
+
+**Engine**
+
+- The engine is PocketBase **v0.40.5** (not v0.40.6), with dbx v1.12.0. The patch list is
+  [engine/PATCHES.md](../engine/PATCHES.md); there is no `make engine-upgrade`, the upgrade path is
+  `scripts/upgrade-engine.sh`.
+- **Not built:** P12 shared rate limiter (limits are per replica), P14 cloud storage drivers (GCS and
+  Azure Blob drivers, IRSA or Workload Identity; files use the S3 API with static keys), P15 server-side
+  optimistic concurrency (`burrow records update --if-updated` is a client-side check that exits 5),
+  P16 JSON NUL scrub in the engine (the migration tool has `-json-nul replace|fail` instead).
+- P8: outages answer 503, but without a `Retry-After` header.
+- P10: databases are created with C collation, but a database with another collation is not refused.
+- Tested on PostgreSQL 17 only. Other versions and the managed services listed in section 1 are untested.
+
+**Running many replicas**
+
+- The cron lease table is `_burrowCronLeases`, with a fixed 2-minute TTL and a heartbeat every 40 s
+  (not half the period). Metrics: `burrow_cron_ticks_total{outcome="ran|skipped|error"}`, not
+  `burrow_cron_runs_total` and `burrow_cron_duplicate_total`.
+- There is a single database user (`burrow`), not separate `burrow_admin` and `burrow_app` roles.
+- Lifecycle on Kubernetes: the chart's `preStop` is `sleep 10` (`api.preStopSleepSeconds`), not a drain
+  file plus 15 s; grace period 45 s; `BURROW_SHUTDOWN_TIMEOUT` keeps PocketBase's 1 s default unless set.
+  No topology spread constraints. The drain file exists (`BURROW_DRAIN_FILE`) but the chart does not use it.
+- No Redis (section 8), no `$burrow.lock`, `$burrow.kv` or `$burrow.afterCommit` hook helpers.
+
+**Migration**
+
+- The command is `burrow migrate-from-pocketbase` (not `migrate-from-sqlite`), with steps `preflight`,
+  `schema`, `copy`, `indexes`, `verify`, `all`, `files`, `apidiff`, `export`, `verify-sqlite`. There is
+  no snapshot step (the operator copies `data.db` with PocketBase stopped). Files move with
+  `migrate-from-pocketbase files -from X -to Y`, not `burrow migrate files`.
+- No `lint-sql` or `lint-migrations`.
+
+**Deploy kit**
+
+- Default image `ghcr.io/test-zeus-ai/burrowdb:latest` is not published yet; `--source .` builds it.
+  `go install ...@latest` does not work (replace directives).
+- `burrow up` has no `--workers`, `--size` or `--domain` flags. No `burrow scale` or `burrow token`.
+- `burrow up k8s` never uses the current context: `--kube-context` and a `--values` file are required.
+  `burrow up kind` uses the chart's bundled PostgreSQL and MinIO.
+- The migrate step runs as an init container in every API and worker pod, not a Helm hook Job.
+- No CloudNativePG option, no PrometheusRule template, no cloud alarms, no `docs/runbooks`. A ServiceMonitor
+  is rendered when `metrics.serviceMonitor.enabled=true`.
+- Terraform: no OpenTofu testing, no remote state backends (state stays in the stack directory). AWS
+  files use an IAM user with a static access key, not IRSA. Azure runs in-cluster MinIO on premium
+  disks because Blob Storage has no S3 API. The modules pass `terraform validate` but have **not been
+  applied** against real cloud accounts.
+
+**Observability and agents**
+
+- Metrics are served at `/metrics` on the main HTTP port (not a separate `:9090`) and have no
+  authentication. No OpenTelemetry.
+- The CLI stores tokens in `~/.burrow/credentials.json` (mode 0600), not the OS keychain.
+- MCP tool names: `status`, `list_collections`, `get_collection`, `list_records`, `get_record`,
+  `file_url`, `list_logs`, `list_backups`, `get_settings`; writes `create_record`, `update_record`,
+  `delete_record`, `save_collection`, `import_collections`, `sql`, `create_backup`, each gated by
+  `confirm=true`. See [the coding agents guide](guide/coding-agents.md).
 
 burrowDB runs [PocketBase](https://pocketbase.io) on vanilla PostgreSQL, scales it out to many
 replicas behind a load balancer, and brings the whole stack up with one command on a laptop, on any
@@ -9,7 +72,7 @@ server and agent skills.
 
 It is built on PocketBase (Gani Georgiev and contributors, MIT) and on the PostgreSQL port in
 [fondoger/pocketbase](https://github.com/fondoger/pocketbase) (MIT). Everything here was first proven
-in production-like conditions inside a private deployment: a 435,324-row database migrated from
+in production-like conditions on a real deployment: a 435,324-row database migrated from
 SQLite with zero mismatches, 2 API replicas + 2 workers + 2 poolers on managed Postgres, realtime
 across pods, pod kills, rolling restarts and a database reboot. Section 15 lists what that taught us.
 

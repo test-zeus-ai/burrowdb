@@ -1,0 +1,19 @@
+{{- if .Values.hooks }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "burrowdb.fullname" . }}-hooks
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+data:
+  {{- toYaml .Values.hooks | nindent 2 }}
+---
+{{- end }}
+{{- if .Values.migrations }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "burrowdb.fullname" . }}-migrations
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+data:
+  {{- toYaml .Values.migrations | nindent 2 }}
+{{- end }}

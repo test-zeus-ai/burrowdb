@@ -1,0 +1,6 @@
+.git
+**/node_modules
+**/*_test.go
+scripts/pg-test
+docs
+**/.DS_Store

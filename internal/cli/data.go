@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/test-zeus-ai/burrowdb/internal/client"
+	"golang.org/x/term"
 )
 
 func newLoginCmd() *cobra.Command {
@@ -23,7 +24,7 @@ func newLoginCmd() *cobra.Command {
 		Use:   "login",
 		Short: "Sign in and store the token for this server (~/.burrow/credentials.json, mode 0600)",
 		Long: "Sign in as a superuser (default) or a user of an auth collection.\n" +
-			"The password is read from BURROW_PASSWORD, from stdin with --password-stdin, or prompted.",
+			"The password is read from BURROW_PASSWORD, from stdin with --password-stdin, or prompted (without echo) in a terminal.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := clientFromFlags()
 			pass := os.Getenv("BURROW_PASSWORD")
@@ -34,8 +35,17 @@ func newLoginCmd() *cobra.Command {
 				}
 				pass = strings.TrimRight(line, "\r\n")
 			}
+			if pass == "" && !passwordStdin && term.IsTerminal(int(os.Stdin.Fd())) {
+				fmt.Fprint(os.Stderr, "Password: ")
+				b, err := term.ReadPassword(int(os.Stdin.Fd()))
+				fmt.Fprintln(os.Stderr)
+				if err != nil {
+					return fmt.Errorf("read password: %w", err)
+				}
+				pass = string(b)
+			}
 			if pass == "" {
-				return usageError{"no password: set BURROW_PASSWORD or use --password-stdin"}
+				return usageError{"no password: set BURROW_PASSWORD, use --password-stdin, or run in a terminal to be prompted"}
 			}
 			if email == "" {
 				email = os.Getenv("BURROW_EMAIL")

@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd internal dbx assets.go)"
+      - name: vet
+        run: go vet ./cmd/... ./internal/...
+      - name: PostgreSQL and pgbouncer for the tests
+        run: scripts/pg-test/up.sh
+      - name: unit tests
+        run: |
+          source scripts/pg-test/env.sh
+          go test -race -count=1 ./internal/...
+      - name: build
+        run: go build -o /tmp/burrow ./cmd/burrow && /tmp/burrow --version
+
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - name: helm lint
+        run: |
+          helm lint charts/burrowdb -f charts/burrowdb/values-local.yaml
+          helm template t charts/burrowdb -f charts/burrowdb/values-local.yaml > /dev/null
+          helm template t charts/burrowdb --set postgres.host=db.example --set s3.bucket=b > /dev/null
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform validate
+        run: |
+          for c in aws gcp azure; do
+            (cd deploy/terraform/$c && terraform init -backend=false -input=false >/dev/null && terraform validate)
+          done
+      - name: compose config
+        run: |
+          cd deploy/compose
+          printf 'POSTGRES_PASSWORD=x\nMINIO_ROOT_USER=x\nMINIO_ROOT_PASSWORD=xxxxxxxx\nBURROW_ENCRYPTION_KEY=%s\nBURROW_SUPERUSER_EMAIL=a@b.c\nBURROW_SUPERUSER_PASSWORD=x\n' "$(printf 'k%.0s' {1..32})" > .env
+          docker compose config -q
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: burrowdb:ci

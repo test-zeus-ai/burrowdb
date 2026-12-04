@@ -377,10 +377,11 @@ func (q *Query) execWrap(op func() error) error {
 			return err
 		}
 	}
+	marked := func() error { return markConnectionLost(run()) }
 	if q.execHook != nil {
-		return q.execHook(q, run)
+		return q.execHook(q, marked)
 	}
-	return run()
+	return marked()
 }
 
 // retriesStaleDescription reports whether a statement may be sent a second time after a stale-description error:

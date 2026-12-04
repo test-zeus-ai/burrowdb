@@ -1,0 +1,9 @@
+apiVersion: v2
+name: burrowdb
+description: burrowDB - PocketBase on PostgreSQL, horizontally scalable (API replicas, a cron worker, pgbouncer, S3-compatible files)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/test-zeus-ai/burrowdb
+sources: [https://github.com/test-zeus-ai/burrowdb]
+keywords: [pocketbase, postgresql, backend, realtime, baas]

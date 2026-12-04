@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "burrowdb.fullname" . }}
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: {{- include "burrowdb.selector" (dict "ctx" . "component" "api") | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.service.port }}, targetPort: http}
+---
+# Scrape target for every burrow process (api and worker), e.g. for a ServiceMonitor.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "burrowdb.fullname" . }}-metrics
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: {{ include "burrowdb.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - {name: http, port: 8090, targetPort: http}

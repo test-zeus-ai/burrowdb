@@ -129,8 +129,10 @@ func cmdAPIDiff(o *options, a, b, user, pass string, sample, pages int) error {
 	expected := 0
 	record := func(coll, what, d string) {
 		// expected, documented differences: an empty autodate "created" is filled with the row's "updated"
-		// (-empty-autodate=updated), and the diff user itself is created separately on each server
-		if strings.Contains(d, ".created ( != ") || (coll == "_superusers" && strings.Contains(d, ".created (")) {
+		// (-empty-autodate=updated), the diff user itself is created separately on each server, and signing in
+		// to each server for the diff refreshes that user's auth origin (_authOrigins.updated) at its own moment
+		if strings.Contains(d, ".created ( != ") || (coll == "_superusers" && strings.Contains(d, ".created (")) ||
+			(coll == "_authOrigins" && strings.Contains(d, ".updated (")) {
 			expected++
 			return
 		}
@@ -187,7 +189,7 @@ func cmdAPIDiff(o *options, a, b, user, pass string, sample, pages int) error {
 			check(n, fmt.Sprintf("page %d", p), fmt.Sprintf("/api/collections/%s/records?perPage=%d&page=%d&sort=id", n, per, p))
 		}
 	}
-	fmt.Printf("apidiff: %d collections, %d responses compared (record by id, list pages sorted by id, totals), %d unexpected differences, %d expected (empty created filled from updated; the diff user's own created), %d request errors\n", len(names), compared, diffs, expected, errs)
+	fmt.Printf("apidiff: %d collections, %d responses compared (record by id, list pages sorted by id, totals), %d unexpected differences, %d expected (empty created filled from updated; the diff user's own created and sign-in times), %d request errors\n", len(names), compared, diffs, expected, errs)
 	for _, d := range details {
 		fmt.Println("  DIFF", d)
 	}

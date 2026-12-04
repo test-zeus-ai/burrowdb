@@ -10,8 +10,8 @@ import (
 )
 
 // A database replicated by Litestream carries its bookkeeping tables (_litestream_seq, _litestream_lock).
-// They are not PocketBase collections and have no Postgres table, so the copy must not list them: on dev5 the
-// first copy stopped at `relation "_litestream_lock" does not exist`.
+// They are not PocketBase collections and have no Postgres table, so the copy must not list them, or it stops at
+// `relation "_litestream_lock" does not exist`.
 func TestSQLiteTablesSkipsLitestreamTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	db, err := openSQLite(path, false)

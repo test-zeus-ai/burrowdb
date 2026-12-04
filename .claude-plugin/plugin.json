@@ -1,0 +1,24 @@
+{
+  "name": "burrowdb",
+  "displayName": "burrowDB",
+  "version": "0.1.0",
+  "description": "Set up and use burrowDB, PocketBase on PostgreSQL that scales horizontally: bring up a stack locally, on Kubernetes or a cloud, connect apps, manage schema and data, migrate from PocketBase, operate it, and write hooks that work with many replicas. Includes the burrowDB MCP server (burrow mcp).",
+  "author": {
+    "name": "TestZeus",
+    "url": "https://github.com/test-zeus-ai/burrowdb"
+  },
+  "homepage": "https://github.com/test-zeus-ai/burrowdb/blob/main/docs/guide/coding-agents.md",
+  "repository": "https://github.com/test-zeus-ai/burrowdb",
+  "license": "Apache-2.0",
+  "keywords": ["pocketbase", "postgresql", "backend", "database", "kubernetes", "mcp"],
+  "mcpServers": {
+    "burrowdb": {
+      "command": "burrow",
+      "args": ["mcp"],
+      "env": {
+        "BURROW_URL": "${BURROW_URL:-http://127.0.0.1:8090}",
+        "BURROW_TOKEN": "${BURROW_TOKEN:-}"
+      }
+    }
+  }
+}
