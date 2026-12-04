@@ -38,7 +38,14 @@ func (app *BaseApp) FindAllCollections(collectionTypes ...string) ([]*Collection
 		q.AndWhere(dbx.In("type", list.ToInterfaceSlice(types)...))
 	}
 
+	/* SQLite:
 	err := q.OrderBy("rowid ASC").All(&collections)
+	*/
+	// PostgreSQL:
+	// Sorting the columns by ctid just to provide a relatively more stable result.
+	// The order of collections may change because of ctid changing during as time goes by.
+	// The result is not guaranteed to be the same as when they inserted to database.
+	err := q.OrderBy("ctid ASC").All(&collections)
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +296,9 @@ func normalizeViewQueryId(app App, query string) (string, error) {
 }
 
 // resaveViewsWithChangedFields updates all view collections with changed fields.
+// This function is called in two hooks:
+// - onCollectionDeleteExecute, when deleting a collection
+// - onCollectionSaveExecute:
 func resaveViewsWithChangedFields(app App, excludeIds ...string) error {
 	collections, err := app.FindAllCollections(CollectionTypeView)
 	if err != nil {

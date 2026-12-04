@@ -2,15 +2,20 @@
 package tests
 
 import (
+	"database/sql"
+	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	_ "github.com/pocketbase/pocketbase/migrations"
 )
@@ -26,6 +31,8 @@ type TestApp struct {
 	EventCalls map[string]int
 
 	TestMailer *TestMailer
+
+	KeepTestPostgresDB bool
 }
 
 // Cleanup resets the test application state and removes the test
@@ -46,6 +53,14 @@ func (t *TestApp) Cleanup() {
 
 	if t.DataDir() != "" {
 		os.RemoveAll(t.DataDir())
+	}
+
+	// Drop the temporary Postgres dbs
+	if !t.KeepTestPostgresDB && (t.PostgresDataDB() != "" || t.PostgresAuxDB() != "") {
+		pgAdminExec(
+			fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, t.PostgresDataDB()),
+			fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, t.PostgresAuxDB()),
+		)
 	}
 }
 
@@ -77,9 +92,13 @@ func NewTestApp(optTestDataDir ...string) (*TestApp, error) {
 		testDataDir = optTestDataDir[0]
 	}
 
+	// docker run -d --rm --name postgres -e POSTGRES_USER=user -e POSTGRES_PASSWORD=pass -p 5432:5432 postgres:alpine
 	return NewTestAppWithConfig(core.BaseAppConfig{
-		DataDir:       testDataDir,
-		EncryptionEnv: "pb_test_env",
+		DataDir:           testDataDir,
+		EncryptionEnv:     "pb_test_env",
+		PostgresURL:       envOr("PB_TEST_POSTGRES_URL", defaultTestPostgresURL),
+		PostgresDirectURL: os.Getenv("PB_TEST_POSTGRES_DIRECT_URL"),
+		IsDev:             os.Getenv("PB_TEST_DEV") != "",
 	})
 }
 
@@ -106,11 +125,17 @@ func NewTestAppWithConfig(config core.BaseAppConfig) (*TestApp, error) {
 	// replace with the clone
 	config.DataDir = tempDir
 
+	// Copy postgres data
+	config.PostgresDataDB, config.PostgresAuxDB, err = CopyTempPostgresDB(config)
+	if err != nil {
+		return nil, err
+	}
+
 	app := core.NewBaseApp(config)
 
 	// load data dir and db connections
 	if err := app.Bootstrap(); err != nil {
-		return nil, err
+		panic(err)
 	}
 
 	// ensure that the Dao and DB configurations are properly loaded
@@ -848,6 +873,56 @@ func TempDirClone(dirToClone string) (string, error) {
 	}
 
 	return tempDir, nil
+}
+
+func CopyTempPostgresDB(config core.BaseAppConfig) (string, string, error) {
+	dataDbName := "pb_test_" + security.RandomString(5)
+	if config.PostgresDataDB != "" {
+		dataDbName = config.PostgresDataDB
+	}
+	auxiliaryDbName := dataDbName + "_aux"
+	if config.PostgresAuxDB != "" {
+		auxiliaryDbName = config.PostgresAuxDB
+	}
+	// burrowDB: templates pb_tpl_data / pb_tpl_aux are preloaded from tests/data/*.pg-dump.sql
+	if err := pgAdminExec(
+		fmt.Sprintf(`CREATE DATABASE "%s" TEMPLATE pb_tpl_data`, dataDbName),
+		fmt.Sprintf(`CREATE DATABASE "%s" TEMPLATE pb_tpl_aux`, auxiliaryDbName),
+	); err != nil {
+		return "", "", err
+	}
+	return dataDbName, auxiliaryDbName, nil
+}
+
+const defaultTestPostgresURL = "postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable"
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func pgAdminExec(stmts ...string) error {
+	// Administrative statements (CREATE/DROP DATABASE) go to the direct endpoint, never the pooler.
+	db, err := sql.Open("pgx", envOr("PB_TEST_POSTGRES_ADMIN_URL", defaultTestPostgresURL))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	for _, st := range stmts {
+		var lastErr error
+		for i := 0; i < 20; i++ {
+			if _, lastErr = db.Exec(st); lastErr == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if lastErr != nil {
+			return lastErr
+		}
+	}
+	return nil
 }
 
 // -------------------------------------------------------------------

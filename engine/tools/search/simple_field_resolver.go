@@ -31,6 +31,16 @@ type ResolverResult struct {
 	// Set to NullFallbackEnforced to prefer COALESCE or NULL fallbacks when needed.
 	NullFallback NullFallbackPreference
 
+	// ColumnType (PostgreSQL only) is the type of the field the identifier names ("text", "number", "bool",
+	// "date", "autodate", "select", "relation", ...), empty for anything that is not a plain column. It lets
+	// a comparison with a literal of another type be answered the way SQLite answers it.
+	ColumnType string
+
+	// NullsSmallest (PostgreSQL only) marks a nullable column whose NULLs must sort as the smallest value,
+	// like SQLite does (an unset date is first in ascending and last in descending order). PostgreSQL
+	// sorts NULL as the largest value unless told otherwise.
+	NullsSmallest bool
+
 	// Params is a map with db placeholder->value pairs that will be added
 	// to the query when building both resolved operands/sides in a single expression.
 	Params dbx.Params
@@ -115,8 +125,19 @@ func (r *SimpleFieldResolver) Resolve(field string) (*ResolverResult, error) {
 
 	return &ResolverResult{
 		NullFallback: NullFallbackDisabled,
+		/* SQLite:
 		Identifier: fmt.Sprintf(
 			"JSON_EXTRACT([[%s]], '%s')",
+			inflector.Columnify(parts[0]),
+			jsonPath.String(),
+		),
+		*/
+		// PostgreSQL:
+		// Note: we have to cast it to text because PostgreSQL always
+		// requires a determistic type for any expression. We will do
+		// more type casting while building the final db expression.
+		Identifier: fmt.Sprintf(
+			"JSON_QUERY([[%s]]::jsonb, '%s')::jsonb",
 			inflector.Columnify(parts[0]),
 			jsonPath.String(),
 		),

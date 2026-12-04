@@ -398,6 +398,11 @@ func logRequest(event *core.RequestEvent, err error) {
 			// the status header wasn't written yet
 			if status == 0 {
 				status = apiErr.Status
+				// the router renders a database that cannot be reached as 503 whatever status the handler picked
+				// (router.ToApiError): the log keeps the status the client received, not the handler's 400 or 404
+				if final := router.ToApiError(err); final.Status == http.StatusServiceUnavailable {
+					status = final.Status
+				}
 			}
 
 			var errMsg string

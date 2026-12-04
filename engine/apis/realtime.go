@@ -38,6 +38,10 @@ func bindRealtimeApi(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 	sub.POST("", realtimeSetSubscriptions)
 
 	bindRealtimeEvents(app)
+
+	if app.IsRealtimeBridgeEnabled() {
+		bindRealtimeBridge(app)
+	}
 }
 
 func realtimeConnect(e *core.RequestEvent) error {
@@ -66,9 +70,14 @@ func realtimeConnect(e *core.RequestEvent) error {
 
 	connectEvent := new(core.RealtimeConnectRequestEvent)
 	connectEvent.RequestEvent = e
+	if realtimeBridge, ok := e.App.Store().Get(RealtimeBridgeInstanceKey).(IRealtimeBridge); ok {
+		connectEvent.Client = NewBridgedClient(realtimeBridge)
+	} else {
+		// fallback to pocketbase's default non-distributed client.
+		connectEvent.Client = subscriptions.NewDefaultClient()
+	}
 	connectEvent.IdleTimeout = 5 * time.Minute
 	connectEvent.MaxTimeout = 30 * time.Minute
-	connectEvent.Client = subscriptions.NewDefaultClient()
 
 	// could be used as an optional cross-reference check in other API endpoints
 	connectEvent.Client.Set(RealtimeClientIPKey, e.RealIP())
@@ -76,8 +85,16 @@ func realtimeConnect(e *core.RequestEvent) error {
 	return e.App.OnRealtimeConnectRequest().Trigger(connectEvent, func(ce *core.RealtimeConnectRequestEvent) error {
 		// register new subscription client
 		ce.App.SubscriptionsBroker().Register(ce.Client)
+		// burrowDB: announce the new client to the other replicas right away so that
+		// POST /api/realtime can land on any replica (stock fork only broadcasts on first POST).
+		if syncClient, ok := ce.Client.(IBridgedClient); ok {
+			syncClient.BroadcastChanges()
+		}
 		defer func() {
 			e.App.SubscriptionsBroker().Unregister(ce.Client.Id())
+			if syncClient, ok := ce.Client.(IBridgedClient); ok {
+				syncClient.BroadcastGoOffline()
+			}
 		}()
 
 		ce.App.Logger().Debug("Realtime connection established", slog.String("clientId", ce.Client.Id()))
@@ -236,6 +253,10 @@ func realtimeSetSubscriptions(e *core.RequestEvent) error {
 		// subscribe to the new subscriptions
 		e.Client.Subscribe(e.Subscriptions...)
 
+		if syncClient, ok := e.Client.(IBridgedClient); ok {
+			syncClient.BroadcastChanges()
+		}
+
 		e.App.Logger().Debug(
 			"Realtime subscriptions updated",
 			slog.String("clientId", e.Client.Id()),
@@ -271,6 +292,9 @@ func realtimeUpdateClientsAuth(app core.App, authRecord *core.Record) error {
 					} else {
 						client.Set(RealtimeClientAuthKey, authRecord)
 					}
+					if syncClient, ok := client.(IBridgedClient); ok {
+						syncClient.BroadcastChanges()
+					}
 				}
 			}
 
@@ -295,6 +319,9 @@ func realtimeUnsetClientsAuthByRecordModelOrProxy(app core.App, authModel core.M
 					clientAuth.Id == authModel.PK() &&
 					clientAuth.Collection().Name == authModel.TableName() {
 					client.Unset(RealtimeClientAuthKey)
+					if syncClient, ok := client.(IBridgedClient); ok {
+						syncClient.BroadcastChanges()
+					}
 				}
 			}
 

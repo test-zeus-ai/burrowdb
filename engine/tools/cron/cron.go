@@ -27,6 +27,21 @@ type Cron struct {
 	jobs       []*Job
 	interval   time.Duration
 	mux        sync.RWMutex
+	guard      Guard
+}
+
+// Guard decides whether this process runs a due job (burrowDB).
+//
+// It is called once per due job and tick with the job id and the tick time. When it returns
+// run=false the tick is skipped; otherwise done is called after the job returns. A cluster of
+// replicas sets a guard that claims the tick in the database, so each job fires once per cluster.
+type Guard func(jobId string, tick time.Time) (run bool, done func())
+
+// SetGuard installs (or, with nil, removes) the guard that every due job passes through.
+func (c *Cron) SetGuard(g Guard) {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	c.guard = g
 }
 
 // New create a new Cron struct with default tick interval of 1 minute
@@ -222,9 +237,25 @@ func (c *Cron) runDue(t time.Time) {
 
 	moment := NewMoment(t.In(c.timezone))
 
+	guard := c.guard
 	for _, j := range c.jobs {
-		if j.schedule.IsDue(moment) {
-			routine.FireAndForget(j.Run)
+		if !j.schedule.IsDue(moment) {
+			continue
 		}
+		if guard == nil {
+			routine.FireAndForget(j.Run)
+			continue
+		}
+		job := j
+		routine.FireAndForget(func() {
+			run, done := guard(job.Id(), t)
+			if !run {
+				return
+			}
+			if done != nil {
+				defer done()
+			}
+			job.Run()
+		})
 	}
 }

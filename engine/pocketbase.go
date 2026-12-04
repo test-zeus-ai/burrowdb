@@ -2,10 +2,12 @@ package pocketbase
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,11 +35,16 @@ var Version = "(untracked)"
 type PocketBase struct {
 	core.App
 
-	devFlag           bool
-	dataDirFlag       string
-	encryptionEnvFlag string
-	queryTimeout      int
-	hideStartBanner   bool
+	devFlag            bool
+	dataDirFlag        string
+	postgresUrlFlag    string
+	postgresDirectFlag string
+	postgresDataDBFlag string
+	postgresAuxDBFlag  string
+	realtimeBridgeFlag bool
+	encryptionEnvFlag  string
+	queryTimeout       int
+	hideStartBanner    bool
 
 	// RootCmd is the main console command
 	RootCmd *cobra.Command
@@ -49,10 +56,14 @@ type Config struct {
 	HideStartBanner bool
 
 	// optional default values for the console flags
-	DefaultDev           bool
-	DefaultDataDir       string // if not set, it will fallback to "./pb_data"
-	DefaultEncryptionEnv string
-	DefaultQueryTimeout  time.Duration // default to core.DefaultQueryTimeout (in seconds)
+	DefaultDev            bool
+	DefaultDataDir        string // if not set, it will fallback to "./pb_data"
+	DefaultPostgresURL    string // if not set, it will fallback to "postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable"
+	DefaultPostgresDataDb string // if not set, it will fallback to "pb-data"
+	DefaultPostgresAuxDb  string // if not set, it will fallback to "pb-auxiliary"
+	DefaultRealtimeBridge *bool  // if not set, it will fallback to the `true`
+	DefaultEncryptionEnv  string
+	DefaultQueryTimeout   time.Duration // default to core.DefaultQueryTimeout (in seconds)
 
 	// optional DB configurations
 	DataMaxOpenConns int                // default to core.DefaultDataMaxOpenConns
@@ -88,8 +99,33 @@ func New() *PocketBase {
 func NewWithConfig(config Config) *PocketBase {
 	// initialize a default data directory based on the executable baseDir
 	if config.DefaultDataDir == "" {
-		baseDir, _ := inspectRuntime()
-		config.DefaultDataDir = filepath.Join(baseDir, "pb_data")
+		if config.DefaultDataDir = os.Getenv("PB_DATA_DIR"); config.DefaultDataDir == "" {
+			baseDir, _ := inspectRuntime()
+			config.DefaultDataDir = filepath.Join(baseDir, "pb_data")
+		}
+	}
+	if config.DefaultPostgresURL == "" {
+		if config.DefaultPostgresURL = os.Getenv("POSTGRES_URL"); config.DefaultPostgresURL == "" {
+			config.DefaultPostgresURL = "postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable"
+		}
+	}
+	if config.DefaultPostgresDataDb == "" {
+		if config.DefaultPostgresDataDb = os.Getenv("POSTGRES_DATA_DB"); config.DefaultPostgresDataDb == "" {
+			config.DefaultPostgresDataDb = "pb-data"
+		}
+	}
+	if config.DefaultPostgresAuxDb == "" {
+		if config.DefaultPostgresAuxDb = os.Getenv("POSTGRES_AUX_DB"); config.DefaultPostgresAuxDb == "" {
+			config.DefaultPostgresAuxDb = "pb-auxiliary"
+		}
+	}
+	if config.DefaultRealtimeBridge == nil {
+		if enable, err := strconv.ParseBool(os.Getenv("PB_REALTIME_BRIDGE")); err == nil {
+			config.DefaultRealtimeBridge = &enable
+		} else {
+			enable = true
+			config.DefaultRealtimeBridge = &enable
+		}
 	}
 
 	if config.DefaultQueryTimeout == 0 {
@@ -111,10 +147,14 @@ func NewWithConfig(config Config) *PocketBase {
 				DisableDefaultCmd: true,
 			},
 		},
-		devFlag:           config.DefaultDev,
-		dataDirFlag:       config.DefaultDataDir,
-		encryptionEnvFlag: config.DefaultEncryptionEnv,
-		hideStartBanner:   config.HideStartBanner,
+		devFlag:            config.DefaultDev,
+		dataDirFlag:        config.DefaultDataDir,
+		postgresUrlFlag:    config.DefaultPostgresURL,
+		postgresDataDBFlag: config.DefaultPostgresDataDb,
+		postgresAuxDBFlag:  config.DefaultPostgresAuxDb,
+		realtimeBridgeFlag: *config.DefaultRealtimeBridge,
+		encryptionEnvFlag:  config.DefaultEncryptionEnv,
+		hideStartBanner:    config.HideStartBanner,
 	}
 
 	// don't write command errors to the stderr because the error is
@@ -127,15 +167,20 @@ func NewWithConfig(config Config) *PocketBase {
 
 	// initialize the app instance
 	pb.App = core.NewBaseApp(core.BaseAppConfig{
-		IsDev:            pb.devFlag,
-		DataDir:          pb.dataDirFlag,
-		EncryptionEnv:    pb.encryptionEnvFlag,
-		QueryTimeout:     time.Duration(pb.queryTimeout) * time.Second,
-		DataMaxOpenConns: config.DataMaxOpenConns,
-		DataMaxIdleConns: config.DataMaxIdleConns,
-		AuxMaxOpenConns:  config.AuxMaxOpenConns,
-		AuxMaxIdleConns:  config.AuxMaxIdleConns,
-		DBConnect:        config.DBConnect,
+		IsDev:             pb.devFlag,
+		DataDir:           pb.dataDirFlag,
+		PostgresURL:       pb.postgresUrlFlag,
+		PostgresDirectURL: pb.postgresDirectFlag,
+		PostgresDataDB:    pb.postgresDataDBFlag,
+		PostgresAuxDB:     pb.postgresAuxDBFlag,
+		IsRealtimeBridge:  pb.realtimeBridgeFlag,
+		EncryptionEnv:     pb.encryptionEnvFlag,
+		QueryTimeout:      time.Duration(pb.queryTimeout) * time.Second,
+		DataMaxOpenConns:  config.DataMaxOpenConns,
+		DataMaxIdleConns:  config.DataMaxIdleConns,
+		AuxMaxOpenConns:   config.AuxMaxOpenConns,
+		AuxMaxIdleConns:   config.AuxMaxIdleConns,
+		DBConnect:         config.DBConnect,
 	})
 
 	// hide the default help command (allow only `--help` flag)
@@ -225,6 +270,34 @@ func (pb *PocketBase) eagerParseFlags(config *Config) error {
 	)
 
 	pb.RootCmd.PersistentFlags().StringVar(
+		&pb.postgresUrlFlag,
+		"postgresUrl",
+		config.DefaultPostgresURL,
+		"the Postgres connection string (if not set, it will fallback to the POSTGRES_URL env variable)",
+	)
+
+	pb.RootCmd.PersistentFlags().StringVar(
+		&pb.postgresDirectFlag,
+		"postgresDirectUrl",
+		os.Getenv("POSTGRES_DIRECT_URL"),
+		"optional Postgres connection string that bypasses the pooler (realtime LISTEN connections); falls back to --postgresUrl",
+	)
+
+	pb.RootCmd.PersistentFlags().StringVar(
+		&pb.postgresDataDBFlag,
+		"postgresDataDB",
+		config.DefaultPostgresDataDb,
+		"the PocketBase `data` database name (if not set, it will fallback to the POSTGRES_DATA_DB env variable)",
+	)
+
+	pb.RootCmd.PersistentFlags().StringVar(
+		&pb.postgresAuxDBFlag,
+		"postgresAuxDB",
+		config.DefaultPostgresAuxDb,
+		"the PocketBase `auxiliary` database name (if not set, it will fallback to the POSTGRES_AUX_DB env variable)",
+	)
+
+	pb.RootCmd.PersistentFlags().StringVar(
 		&pb.encryptionEnvFlag,
 		"encryptionEnv",
 		config.DefaultEncryptionEnv,
@@ -243,6 +316,13 @@ func (pb *PocketBase) eagerParseFlags(config *Config) error {
 		"queryTimeout",
 		int(config.DefaultQueryTimeout.Seconds()),
 		"the default SELECT queries timeout in seconds",
+	)
+
+	pb.RootCmd.PersistentFlags().BoolVar(
+		&pb.realtimeBridgeFlag,
+		"realtimeBridge",
+		*config.DefaultRealtimeBridge,
+		fmt.Sprintf("enable/disable the realtime bridge (default %v). You must not disable this flag if you plan horizontally scale your app.", *config.DefaultRealtimeBridge),
 	)
 
 	return pb.RootCmd.ParseFlags(os.Args[1:])

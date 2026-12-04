@@ -106,7 +106,16 @@ func (f *AutodateField) SetHidden(hidden bool) {
 
 // ColumnType implements [Field.ColumnType] interface method.
 func (f *AutodateField) ColumnType(app App) string {
+	/* SQLite:
 	return "TEXT DEFAULT '' NOT NULL" // note: sqlite doesn't allow adding new columns with non-constant defaults
+	*/
+	// PostgreSQL:
+	// A field that is not set on create (OnCreate=false, eg. an `updated` that only changes on update)
+	// stores the zero DateTime as NULL, so its column must be nullable (SQLite stored '').
+	if !f.OnCreate {
+		return "TIMESTAMP"
+	}
+	return "TIMESTAMP DEFAULT NOW() NOT NULL"
 }
 
 // PrepareValue implements [Field.PrepareValue] interface method.

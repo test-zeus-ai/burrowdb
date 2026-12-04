@@ -76,6 +76,12 @@ type Query struct {
 
 // NewQuery creates a new Query with the given SQL statement.
 func NewQuery(db *DB, executor Executor, sql string) *Query {
+	// Application SQL written for SQLite quotes identifiers with backticks, which Postgres rejects.
+	// Rewriting them here keeps one statement valid on both engines. A backtick inside a
+	// string literal is not supported; bind such text as a parameter.
+	if (db.driverName == "pgx" || db.driverName == "postgres") && strings.Contains(sql, "`") {
+		sql = strings.ReplaceAll(sql, "`", `"`)
+	}
 	rawSQL, placeholders := db.processSQL(sql)
 	return &Query{
 		executor:     executor,

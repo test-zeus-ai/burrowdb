@@ -31,7 +31,12 @@ func (s *SortField) BuildExpr(fieldResolver FieldResolver) (string, error) {
 
 	// special case for the builtin SQLite rowid column
 	if s.Name == rowidSortKey {
+		/* SQLite:
 		return fmt.Sprintf("[[_rowid_]] %s", s.Direction), nil
+		*/
+		// PostgreSQL: ctid changes with every UPDATE, so offset pages sorted by it repeat or skip rows. The primary key
+		// is stable; "@rowid" asks for a deterministic tie-break, not for insertion order.
+		return fmt.Sprintf("[[id]] %s", s.Direction), nil
 	}
 
 	result, err := fieldResolver.Resolve(s.Name)
@@ -39,6 +44,15 @@ func (s *SortField) BuildExpr(fieldResolver FieldResolver) (string, error) {
 	// invalidate empty fields and non-column identifiers
 	if err != nil || len(result.Params) > 0 || result.Identifier == "" || strings.EqualFold(result.Identifier, "null") {
 		return "", fmt.Errorf("invalid sort field %q", s.Name)
+	}
+
+	// PostgreSQL only: keep SQLite's order for columns that hold NULL (unset dates).
+	if result.NullsSmallest {
+		nulls := "NULLS FIRST"
+		if s.Direction == SortDesc {
+			nulls = "NULLS LAST"
+		}
+		return fmt.Sprintf("%s %s %s", result.Identifier, s.Direction, nulls), nil
 	}
 
 	return fmt.Sprintf("%s %s", result.Identifier, s.Direction), nil

@@ -1113,6 +1113,7 @@ func TestRealtimeRecordResolve(t *testing.T) {
 			func(testApp core.App) error {
 				m := &CustomModelResolve{tableName: testCollectionName}
 				m.Id = testRecordId
+				m.Created = "2022-01-01 00:00:00.000Z" // PG: timestamp column rejects ""
 
 				// create
 				err := testApp.Save(m)
@@ -1121,7 +1122,7 @@ func TestRealtimeRecordResolve(t *testing.T) {
 				}
 
 				// update
-				m.Created = "123"
+				m.Created = "2022-01-02 00:00:00.000Z"
 				err = testApp.Save(m)
 				if err != nil {
 					return err

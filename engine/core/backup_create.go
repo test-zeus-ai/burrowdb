@@ -98,7 +98,13 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 		// (it needs to be inside the current pb_data to avoid "cross-device link" errors)
 		// -----------------------------------------------------------
 		tempZipPath := filepath.Join(app.DataDir(), LocalTempDirName, "pb_backup_"+security.PseudorandomString(6))
-		err := createZip(e, tempZipPath)
+		var err error
+		if app.IsPostgres() {
+			// burrowDB: pg_dump archives instead of SQLite files, one backup at a time in the cluster
+			err = app.withClusterBackupLock(e.Context, func() error { return createPostgresZip(e, app, tempZipPath) })
+		} else {
+			err = createZip(e, tempZipPath)
+		}
 		if err != nil {
 			return err
 		}

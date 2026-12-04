@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"hash/crc32"
 	"regexp"
 	"slices"
@@ -55,6 +56,12 @@ type PostValidator interface {
 // (note: the generated random string is not intended for security purposes).
 func GenerateDefaultRandomId() string {
 	return security.PseudorandomStringWithAlphabet(DefaultIdLength, DefaultIdAlphabet)
+}
+
+// GenerateNewUUIDV7 generates a uuid in v7 format.
+func GenerateNewUUIDV7() string {
+	id, _ := uuid.NewV7()
+	return id.String()
 }
 
 // crc32Checksum generates a stringified crc32 checksum from the provided plain string.

@@ -6,6 +6,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pocketbase/pocketbase/tools/security"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -270,6 +274,7 @@ func TestProviderExecEmptyQuery(t *testing.T) {
 }
 
 func TestProviderExecNonEmptyQuery(t *testing.T) {
+	pgSkip(t, "pins the SQL text of the SQLite dialect; behaviour is covered by core TestFilterDifferential and TestRecordFieldResolverUpdateQuery (SQLite-recorded ids replayed on PG)")
 	testDB, err := createTestDB()
 	if err != nil {
 		t.Fatal(err)
@@ -472,6 +477,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 }
 
 func TestProviderFilterAndSortLimits(t *testing.T) {
+	pgSkip(t, "uses 100+ char column names; PG identifiers are limited to 63 bytes")
 	testDB, err := createTestDB()
 	if err != nil {
 		t.Fatal(err)
@@ -742,12 +748,24 @@ type testTableStruct struct {
 
 type testDB struct {
 	*dbx.DB
+	cleanup       func()
 	mu            sync.Mutex
 	CalledQueries []string
 }
 
 // NB! Don't forget to call `db.Close()` at the end of the test.
+//
+// PG: when PB_POSTGRES_URL is set the helper runs against a scratch schema of that Postgres
+// (dropped on Close) instead of the in-memory SQLite, so that the generated SQL is executed by
+// the engine it was written for.
 func createTestDB() (*testDB, error) {
+	if pgURL := os.Getenv("PB_POSTGRES_URL"); pgURL != "" {
+		// the scratch schema is selected with the search_path startup parameter, which a pooler rejects: use the direct DSN when there is one
+		if direct := os.Getenv("PB_POSTGRES_DIRECT_URL"); direct != "" {
+			pgURL = direct
+		}
+		return createPGTestDB(pgURL)
+	}
 	// using a shared cache to allow multiple connections access to
 	// the same in memory database https://www.sqlite.org/inmemorydb.html
 	sqlDB, err := sql.Open("sqlite", "file::memory:?cache=shared")
@@ -756,6 +774,11 @@ func createTestDB() (*testDB, error) {
 	}
 
 	db := testDB{DB: dbx.NewFromDB(sqlDB, "sqlite")}
+	seedTestDB(&db)
+	return &db, nil
+}
+
+func seedTestDB(db *testDB) {
 	db.CreateTable("test", map[string]string{
 		"id":                                    "int default 0",
 		"test1":                                 "int default 0",
@@ -771,8 +794,54 @@ func createTestDB() (*testDB, error) {
 		defer db.mu.Unlock()
 		db.CalledQueries = append(db.CalledQueries, sql)
 	}
+}
 
+func createPGTestDB(pgURL string) (*testDB, error) {
+	schema := "search_t_" + strings.ToLower(security.RandomString(8))
+	admin, err := sql.Open("pgx", pgURL)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := admin.Exec(`CREATE SCHEMA "` + schema + `"`); err != nil {
+		admin.Close()
+		return nil, err
+	}
+	u, _ := url.Parse(pgURL)
+	q := u.Query()
+	q.Set("search_path", schema+",public")
+	u.RawQuery = q.Encode()
+	sqlDB, err := sql.Open("pgx", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db := testDB{DB: dbx.NewFromDB(sqlDB, "pgx"), cleanup: func() {
+		admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
+		admin.Close()
+	}}
+	// PG identifiers are limited to 63 bytes, so the two long sort columns are shortened there
+	db.CreateTable("test", map[string]string{
+		"id":    "int default 0",
+		"test1": "int default 0",
+		"test2": "text default ''",
+		"test3": "text default ''",
+	}).Execute()
+	db.Insert("test", dbx.Params{"id": 1, "test1": 1, "test2": "test2.1"}).Execute()
+	db.Insert("test", dbx.Params{"id": 2, "test1": 2, "test2": "test2.2"}).Execute()
+	db.QueryLogFunc = func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error) {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		db.CalledQueries = append(db.CalledQueries, sql)
+	}
 	return &db, nil
+}
+
+// Close releases the connection and drops the scratch schema (PG only).
+func (d *testDB) Close() error {
+	err := d.DB.Close()
+	if d.cleanup != nil {
+		d.cleanup()
+	}
+	return err
 }
 
 // ---
@@ -795,4 +864,11 @@ func (t *testFieldResolver) Resolve(field string) (*ResolverResult, error) {
 	}
 
 	return &ResolverResult{Identifier: field}, nil
+}
+
+// pgSkip marks a test as intentionally skipped on the Postgres port (the tests package cannot be
+// imported here: import cycle). Every call site is a row of the documented skip list.
+func pgSkip(t testing.TB, reason string) {
+	t.Helper()
+	t.Skip("PG-SKIP: " + reason)
 }

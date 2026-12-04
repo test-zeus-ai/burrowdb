@@ -253,6 +253,14 @@ func (s *Provider) Exec(items any) (*Result, error) {
 	if len(s.sort) > s.maxSortExprLimit {
 		return nil, ErrSortExprLimit
 	}
+	// A sort that does not end in a unique column returns ties in whatever order the plan finds them, and offset pages
+	// then repeat or skip rows: append the primary key to every sort that has none (not to a random one).
+	needsIDTieBreak := len(s.sort) > 0
+	for _, sortField := range s.sort {
+		if sortField.Name == randomSortKey || sortField.Name == rowidSortKey || sortField.Name == "id" {
+			needsIDTieBreak = false
+		}
+	}
 	for _, sortField := range s.sort {
 		if len(sortField.Name) > MaxSortFieldLength {
 			return nil, ErrSortFieldLengthLimit
@@ -271,6 +279,11 @@ func (s *Provider) Exec(items any) (*Result, error) {
 			}
 
 			modelsQuery.AndOrderBy(expr)
+		}
+	}
+	if needsIDTieBreak {
+		if info := modelsQuery.Info(); len(info.From) > 0 {
+			modelsQuery.AndOrderBy("[[" + inflector.Columnify(info.From[0]) + "]].[[id]] ASC")
 		}
 	}
 
@@ -312,8 +325,16 @@ func (s *Provider) Exec(items any) (*Result, error) {
 		// added by RecordFieldResolver.UpdateQuery
 
 		// note: countQuery is shallow cloned and slice/map in-place modifications should be avoided
+		// PostgreSQL only: COUNT(DISTINCT ctid) sorts every matching row; it is needed only
+		// when the query deduplicates or groups, or joins something other than the single
+		// row `@request.auth.*` join.
+		countExpr := "COUNT(DISTINCT [[" + countCol + "]])"
+		if !queryInfo.Distinct && len(queryInfo.GroupBy) == 0 && onlyAuthJoins(queryInfo.Join) {
+			countExpr = "COUNT(*)"
+		}
+
 		err := countQuery.Distinct(false).
-			Select("COUNT(DISTINCT [[" + countCol + "]])").
+			Select(countExpr).
 			GroupBy( /* reset */ ).
 			OrderBy( /* reset */ ).
 			Row(&totalCount)
@@ -367,4 +388,15 @@ func (s *Provider) ParseAndExec(urlQuery string, modelsSlice any) (*Result, erro
 	}
 
 	return s.Exec(modelsSlice)
+}
+
+// onlyAuthJoins reports whether all joins are the `@request.auth.*` ones (see core.joinsMayMultiplyRows).
+func onlyAuthJoins(joins []dbx.JoinInfo) bool {
+	for _, j := range joins {
+		fields := strings.Fields(j.Table)
+		if len(fields) == 0 || !strings.HasPrefix(fields[len(fields)-1], "__auth_") {
+			return false
+		}
+	}
+	return true
 }

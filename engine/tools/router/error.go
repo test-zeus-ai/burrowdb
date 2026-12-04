@@ -134,6 +134,16 @@ func NewApiError(status int, message string, rawErrData any) *ApiError {
 func ToApiError(err error) *ApiError {
 	var apiErr *ApiError
 
+	// A database that cannot be reached is the server's condition, not the request's: 503 on every path, whatever
+	// status the handler picked for the error it wrapped.
+	if errors.As(err, &apiErr) {
+		if unavailable := asDatabaseUnavailable(err, apiErr); unavailable != nil {
+			return unavailable
+		}
+	} else if unavailable := asDatabaseUnavailable(err, nil); unavailable != nil {
+		return unavailable
+	}
+
 	if !errors.As(err, &apiErr) {
 		// no ApiError found -> assign a generic one
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {

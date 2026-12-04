@@ -3,6 +3,7 @@ package core_test
 import (
 	"bytes"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -119,9 +120,8 @@ func getTotalViews(app core.App) (int, error) {
 	var total int
 
 	err := app.DB().Select("count(*)").
-		From("sqlite_master").
-		AndWhere(dbx.NewExp("sql is not null")).
-		AndWhere(dbx.HashExp{"type": "view"}).
+		From("pg_views").
+		AndWhere(dbx.HashExp{"schemaname": "public"}).
 		Row(&total)
 
 	return total, err
@@ -201,7 +201,8 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 				t.Fatalf("Missing info for column %q", col)
 			}
 
-			if v := row.DefaultValue.String; v != dflt {
+			// PG renders defaults with an explicit cast, e.g. '[]'::jsonb
+			if v := row.DefaultValue.String; v != dflt && !strings.HasPrefix(v, dflt+"::") {
 				t.Fatalf("Expected default value %q, got %q", dflt, v)
 			}
 		})
@@ -336,7 +337,7 @@ func TestDropIndexWithoutTableName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(dummyCollection.Indexes) != 1 || dummyCollection.Indexes[0] != properIndex {
+	if len(dummyCollection.Indexes) != 1 || dummyCollection.Indexes[0] != strings.ReplaceAll(properIndex, "`", "\"") { // PG quoting
 		t.Fatalf("Expected exactly 1 index\n%s\ngot\n%v", properIndex, dummyCollection.Indexes)
 	}
 }

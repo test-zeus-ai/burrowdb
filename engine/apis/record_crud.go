@@ -59,33 +59,48 @@ func recordsList(e *core.RequestEvent) error {
 		return err
 	}
 
-	query := e.App.RecordQuery(collection)
+	// The query, its field resolver (which collects joins as filters are built) and the provider are built again for every
+	// attempt: a read that is repeated because the database was unavailable must start from the same state as the first.
+	var records []*core.Record
+	var result *search.Result
+	var buildErr error
+	retries, err := retryRead(e.Request.Context(), func() error {
+		query := e.App.RecordQuery(collection)
 
-	fieldsResolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
+		fieldsResolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
 
-	if !requestInfo.HasSuperuserAuth() && collection.ListRule != nil && *collection.ListRule != "" {
-		expr, err := search.FilterData(*collection.ListRule).BuildExpr(fieldsResolver)
-		if err != nil {
-			return err
+		if !requestInfo.HasSuperuserAuth() && collection.ListRule != nil && *collection.ListRule != "" {
+			expr, err := search.FilterData(*collection.ListRule).BuildExpr(fieldsResolver)
+			if err != nil {
+				buildErr = err
+				return nil
+			}
+			query.AndWhere(expr)
 		}
-		query.AndWhere(expr)
 
-		// will be applied by the search provider right before executing the query
-		// fieldsResolver.UpdateQuery(query)
+		// hidden fields are searchable only by superusers
+		fieldsResolver.SetAllowHiddenFields(requestInfo.HasSuperuserAuth())
+
+		searchProvider := search.NewProvider(fieldsResolver).Query(query)
+
+		// use rowid when available to minimize the need of a covering index with the "id" field
+		if !collection.IsView() {
+			/* SQLite:
+			searchProvider.CountCol("_rowid_")
+			*/
+			// PostgreSQL:
+			searchProvider.CountCol("ctid")
+		}
+
+		records = []*core.Record{}
+		var execErr error
+		result, execErr = searchProvider.ParseAndExec(e.Request.URL.Query().Encode(), &records)
+		return execErr
+	})
+	noteReadRetries(e, retries)
+	if buildErr != nil {
+		return buildErr
 	}
-
-	// hidden fields are searchable only by superusers
-	fieldsResolver.SetAllowHiddenFields(requestInfo.HasSuperuserAuth())
-
-	searchProvider := search.NewProvider(fieldsResolver).Query(query)
-
-	// use rowid when available to minimize the need of a covering index with the "id" field
-	if !collection.IsView() {
-		searchProvider.CountCol("_rowid_")
-	}
-
-	records := []*core.Record{}
-	result, err := searchProvider.ParseAndExec(e.Request.URL.Query().Encode(), &records)
 	if err != nil {
 		return firstApiError(err, e.BadRequestError("", err))
 	}
@@ -185,7 +200,17 @@ func recordView(e *core.RequestEvent) error {
 		return nil
 	}
 
-	record, fetchErr := e.App.FindRecordById(collection, recordId, ruleFunc)
+	var record *core.Record
+	retries, fetchErr := retryRead(e.Request.Context(), func() error {
+		var findErr error
+		record, findErr = e.App.FindRecordById(collection, recordId, ruleFunc)
+		return findErr
+	})
+	noteReadRetries(e, retries)
+	if router.IsDatabaseUnavailable(fetchErr) {
+		// not "missing": the database could not answer
+		return router.NewApiError(http.StatusServiceUnavailable, router.DatabaseUnavailableMessage, fetchErr)
+	}
 	if fetchErr != nil || record == nil {
 		return firstApiError(err, e.NotFoundError("", fetchErr))
 	}
@@ -294,7 +319,22 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 				k = inflector.Columnify(k) // columnify is just as extra measure in case of custom fields
 				param = "__pb_create__" + k
 				dummyParams[param] = v
-				selects = append(selects, "{:"+param+"} AS [["+k+"]]")
+				// PostgreSQL only:
+				// Special case to handle PostgreSQL prepared statement strong type checking.
+				// If we don't explicity specify a type for a dynamic param in the prepared statement,
+				// It will be treated as text by PostgreSQL by default. And if we send a numeric value
+				// to a text-typed param, PostgreSQL will complain about a type mismatch. Eg:
+				// Related Issue:
+				// - https://github.com/jackc/pgx/issues/798,
+				// - https://github.com/jackc/pgx/issues/2307
+				typehint := ""
+				switch v.(type) {
+				case float64:
+					typehint = "::numeric"
+				case bool:
+					typehint = "::boolean"
+				}
+				selects = append(selects, "{:"+param+"}"+typehint+" AS [["+k+"]]")
 			}
 
 			// shallow clone the current collection

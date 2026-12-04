@@ -12,6 +12,12 @@ import (
 // see https://github.com/pocketbase/pocketbase/issues/7689
 func init() {
 	core.SystemMigrations.Register(func(txApp core.App) error {
+		// PostgreSQL: SQLite-era unmanaged-index normalization does not apply (no sqlite_master).
+		// Migrated databases already carry this migration in _migrations.
+		if true {
+			return nil
+		}
+
 		collections, err := txApp.FindAllCollections()
 		if err != nil {
 			return err

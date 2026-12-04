@@ -15,6 +15,7 @@ import (
 )
 
 func TestFilterDataBuildExpr(t *testing.T) {
+	pgSkip(t, "pins the SQL text of the SQLite dialect; behaviour is covered by core TestFilterDifferential and TestRecordFieldResolverUpdateQuery (SQLite-recorded ids replayed on PG)")
 	resolver := search.NewSimpleFieldResolver("test1", "test2", "test3", `^test4_\w+$`, `^test5\.[\w\.\:]*\w+$`)
 
 	scenarios := []struct {
@@ -181,6 +182,7 @@ func TestFilterDataBuildExpr(t *testing.T) {
 }
 
 func TestFilterDataBuildExprWithParams(t *testing.T) {
+	pgSkip(t, "pins the SQL text of the SQLite dialect; behaviour is covered by core TestFilterDifferential and TestRecordFieldResolverUpdateQuery (SQLite-recorded ids replayed on PG)")
 	// create a dummy db
 	sqlDB, err := sql.Open("sqlite", "file::memory:?cache=shared")
 	if err != nil {
@@ -312,6 +314,7 @@ func TestFilterDataBuildExprWithLimit(t *testing.T) {
 }
 
 func TestLikeParamsWrapping(t *testing.T) {
+	pgSkip(t, "pins the SQL text of the SQLite dialect; behaviour is covered by core TestFilterDifferential and TestRecordFieldResolverUpdateQuery (SQLite-recorded ids replayed on PG)")
 	// create a dummy db
 	sqlDB, err := sql.Open("sqlite", "file::memory:?cache=shared")
 	if err != nil {

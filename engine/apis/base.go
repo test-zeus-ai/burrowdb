@@ -42,12 +42,14 @@ func NewRouter(app core.App) (*router.Router[*core.RequestEvent], error) {
 	bindRecordCrudApi(app, apiGroup)
 	bindRecordAuthApi(app, apiGroup)
 	bindLogsApi(app, apiGroup)
+	// burrowDB: backups are pg_dump archives on PostgreSQL (core/backup_postgres.go)
 	bindBackupApi(app, apiGroup)
 	bindCronApi(app, apiGroup)
 	bindFileApi(app, apiGroup)
 	bindBatchApi(app, apiGroup)
 	bindRealtimeApi(app, apiGroup)
 	bindHealthApi(app, apiGroup)
+	// burrowDB: the superuser SQL console runs PostgreSQL SQL.
 	bindSQLApi(app, apiGroup)
 
 	// UI routes

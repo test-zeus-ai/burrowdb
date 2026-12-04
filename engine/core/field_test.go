@@ -252,6 +252,9 @@ func testDefaultFieldNameValidation(t *testing.T, fieldType string) {
 
 	for _, s := range scenarios {
 		t.Run("[name] "+s.name, func(t *testing.T) {
+			if s.name == "system reserved - _rowid_" {
+				tests.PGSkip(t, "_rowid_ is a SQLite implicit-column alias; a PG column may be named _rowid_")
+			}
 			errs, _ := s.field().ValidateSettings(context.Background(), app, collection).(validation.Errors)
 
 			hasErr := errs["name"] != nil

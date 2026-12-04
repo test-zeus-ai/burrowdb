@@ -137,6 +137,28 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 			}
 		}
 
+		// burrowDB: a PostgreSQL backup swaps the databases in place and reloads every replica's caches;
+		// the local files that came with it (if any) replace pb_data's as below, without a process restart.
+		if isPostgresBackup(extractedDataDir) {
+			if !app.IsPostgres() {
+				return errors.New("this backup holds PostgreSQL archives and cannot be restored into a SQLite app")
+			}
+			if err := app.withClusterBackupLock(e.Context, func() error {
+				return app.restorePostgresBackup(e.Context, extractedDataDir)
+			}); err != nil {
+				return err
+			}
+			// the current files go to a temp dir that is removed on the next start, as in a SQLite restore
+			oldFilesDir := filepath.Join(localTempDir, "old_pb_data_"+security.PseudorandomString(8))
+			if err := osutils.MoveDirContent(e.App.DataDir(), oldFilesDir, e.Exclude...); err != nil {
+				return fmt.Errorf("failed to move the current pb_data files to a temp location: %w", err)
+			}
+			if err := osutils.MoveDirContent(extractedDataDir, e.App.DataDir(), e.Exclude...); err != nil {
+				return fmt.Errorf("failed to move the restored files to pb_data: %w", err)
+			}
+			return app.reloadAfterPostgresRestore()
+		}
+
 		// ensure that at least a database file exists
 		extractedDB := filepath.Join(extractedDataDir, "data.db")
 		if _, err := os.Stat(extractedDB); err != nil {

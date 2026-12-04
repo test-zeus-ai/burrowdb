@@ -3,6 +3,7 @@ package validators_test
 import (
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -94,14 +95,14 @@ func TestNormalizeUniqueIndexError(t *testing.T) {
 		},
 		{
 			"unique index error with matching table name and fields",
-			errors.New("UNIQUE constraint failed for fields test.a,test.b"),
+			fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: "23505", Detail: "Key (a, b)=(1, 2) already exists."}),
 			"test",
 			[]string{"a", "b", "c"},
 			[]string{"a", "b"},
 		},
 		{
 			"unique index error with matching table name and field starting with the name of another non-unique field",
-			errors.New("UNIQUE constraint failed for fields test.a_2,test.c"),
+			fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: "23505", Detail: "Key (a_2, c)=(1, 2) already exists."}),
 			"test",
 			[]string{"a", "a_2", "c"},
 			[]string{"a_2", "c"},

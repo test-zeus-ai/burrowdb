@@ -123,11 +123,19 @@ func verifyBackupContent(app core.App, path string) error {
 		return err
 	}
 
+	// burrowDB: pg_dump archives and a manifest replace the SQLite files; the PostgreSQL test fixture also
+	// keeps its SQL dumps and Makefile in pb_data, which the backup carries like any other file
 	expectedRootEntries := []string{
 		"storage",
-		"data.db",
-		"auxiliary.db",
+		"burrow_backup.json",
+		"data.pgdump",
+		"auxiliary.pgdump",
 		".gitignore",
+		"Makefile",
+		"auxiliary.pg-dump.sql",
+		"auxiliary.sqlite-dump.sql",
+		"data.pg-dump.sql",
+		"data.sqlite-dump.sql",
 	}
 
 	entries, err := os.ReadDir(dir)

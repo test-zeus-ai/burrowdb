@@ -64,6 +64,9 @@ func TestSimpleFieldResolverResolve(t *testing.T) {
 
 	for i, s := range scenarios {
 		t.Run(fmt.Sprintf("%d_%s", i, s.fieldName), func(t *testing.T) {
+			if s.fieldName == "data.test" {
+				pgSkip(t, "SimpleFieldResolver JSON path is SQLite JSON_EXTRACT; PG record resolver uses JSON_QUERY_OR_NULL (covered by TestFilterDifferential json cases)")
+			}
 			r, err := r.Resolve(s.fieldName)
 
 			hasErr := err != nil

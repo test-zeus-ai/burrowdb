@@ -42,17 +42,20 @@ var TokenFunctions = map[string]func(
 			resolvedArgs[i] = resolved
 		}
 
-		lonA := resolvedArgs[0].Identifier
-		latA := resolvedArgs[1].Identifier
-		lonB := resolvedArgs[2].Identifier
-		latB := resolvedArgs[3].Identifier
+		// PostgreSQL: operands may be jsonb (geoPoint props) or untyped params, so normalize
+		// each one to double precision before calling the math functions.
+		f8 := func(id string) string { return "(" + id + ")::text::double precision" }
+		lonA := f8(resolvedArgs[0].Identifier)
+		latA := f8(resolvedArgs[1].Identifier)
+		lonB := f8(resolvedArgs[2].Identifier)
+		latB := f8(resolvedArgs[3].Identifier)
 
 		return &ResolverResult{
 			NullFallback: NullFallbackDisabled,
 			// the clamping is to prevent floating point rounding errors for values like
 			// "1.0002" that could occur for example when comparing identical points
 			// (see the NULL note for arccosine in https://sqlite.org/lang_mathfunc.html#overview)
-			Identifier: `(6371 * acos(min(1, max(-1, ` +
+			Identifier: `(6371 * acos(LEAST(1, GREATEST(-1, ` +
 				`cos(radians(` + latA + `)) * cos(radians(` + latB + `)) * ` +
 				`cos(radians(` + lonB + `) - radians(` + lonA + `)) + ` +
 				`sin(radians(` + latA + `)) * sin(radians(` + latB + `))` +

@@ -506,8 +506,8 @@ func TestBackupsDownload(t *testing.T) {
 			ExpectedStatus: 200,
 			ExpectedContent: []string{
 				"storage/",
-				"data.db",
-				"auxiliary.db",
+				"data.pgdump", // burrowDB: pg_dump archive
+				"auxiliary.pgdump", // burrowDB: pg_dump archive
 			},
 			ExpectedEvents: map[string]int{"*": 0},
 		},
@@ -523,8 +523,8 @@ func TestBackupsDownload(t *testing.T) {
 			ExpectedStatus: 200,
 			ExpectedContent: []string{
 				"storage/",
-				"data.db",
-				"auxiliary.db",
+				"data.pgdump", // burrowDB: pg_dump archive
+				"auxiliary.pgdump", // burrowDB: pg_dump archive
 			},
 			ExpectedEvents: map[string]int{"*": 0},
 		},
@@ -551,8 +551,8 @@ func TestBackupsDownload(t *testing.T) {
 			ExpectedStatus: 200,
 			ExpectedContent: []string{
 				"storage/",
-				"data.db",
-				"auxiliary.db",
+				"data.pgdump", // burrowDB: pg_dump archive
+				"auxiliary.pgdump", // burrowDB: pg_dump archive
 			},
 			ExpectedEvents: map[string]int{"*": 0},
 		},

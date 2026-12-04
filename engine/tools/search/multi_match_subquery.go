@@ -52,9 +52,12 @@ func (m *MultiMatchSubquery) Build(db *dbx.DB, params dbx.Params) string {
 		mergedJoins.WriteString(db.QuoteTableName(j.TableName))
 		mergedJoins.WriteString(" ")
 		mergedJoins.WriteString(db.QuoteTableName(j.TableAlias))
+		// PG: a join without an ON clause is a syntax error (SQLite treats it as ON 1=1)
+		mergedJoins.WriteString(" ON ")
 		if j.On != nil {
-			mergedJoins.WriteString(" ON ")
 			mergedJoins.WriteString(j.On.Build(db, params))
+		} else {
+			mergedJoins.WriteString("1=1")
 		}
 	}
 

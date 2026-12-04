@@ -134,7 +134,9 @@ func NewRecordFieldResolver(
 // resolved fields (eg. dynamically joining relations).
 func (r *RecordFieldResolver) UpdateQuery(query *dbx.SelectQuery) error {
 	if len(r.joins) > 0 {
-		r.updateQueryWithDeduplicateConstraint(query)
+		if joinsMayMultiplyRows(r.joins) {
+			r.updateQueryWithDeduplicateConstraint(query)
+		}
 
 		for _, join := range r.joins {
 			query.LeftJoin(
@@ -194,7 +196,9 @@ func (r *RecordFieldResolver) updateQueryWithCollectionListRule(c *Collection, t
 	query.AndWhere(expr)
 
 	if len(cloneR.joins) > 0 {
-		r.updateQueryWithDeduplicateConstraint(query)
+		if joinsMayMultiplyRows(cloneR.joins) {
+			r.updateQueryWithDeduplicateConstraint(query)
+		}
 
 		for _, j := range cloneR.joins {
 			query.LeftJoin(
@@ -205,6 +209,25 @@ func (r *RecordFieldResolver) updateQueryWithCollectionListRule(c *Collection, t
 	}
 
 	return nil
+}
+
+// authJoinAliasPrefix is the alias prefix of the `@request.auth.*` join
+// (LEFT JOIN <auth collection> __auth_x ON __auth_x.id = <literal>).
+const authJoinAliasPrefix = "__auth_"
+
+// joinsMayMultiplyRows reports whether any of the joins can return more than one row per
+// base row. The `@request.auth.*` join matches the auth record by its primary key against
+// a literal, so it never does; deduplicating for it only costs (PostgreSQL has to sort the
+// whole matching row set on all columns before applying the LIMIT).
+//
+// PostgreSQL only.
+func joinsMayMultiplyRows(joins []*search.Join) bool {
+	for _, j := range joins {
+		if !strings.HasPrefix(j.TableAlias, authJoinAliasPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *RecordFieldResolver) updateQueryWithDeduplicateConstraint(query *dbx.SelectQuery) {
@@ -374,13 +397,26 @@ func (r *RecordFieldResolver) resolveStaticRequestField(path ...string) (*search
 		return &search.ResolverResult{Identifier: "NULL"}, nil
 	}
 
+	// PostgreSQL Only:
+	// Expanded special empty string filter in advance
+	if resultVal == "" && (modifier == "" || modifier == lowerModifier) {
+		// note: LOWER('') is still ''
+		return &search.ResolverResult{Identifier: `''`}, nil
+	}
+
 	placeholder := "f" + security.PseudorandomString(10)
 
 	// @todo consider deprecating with the introduction of filter functions
 	if modifier == lowerModifier {
 		return &search.ResolverResult{
 			Identifier: "LOWER({:" + placeholder + "})",
+			/* SQLite:
 			Params:     dbx.Params{placeholder: resultVal},
+			*/
+			// PostgreSQL:
+			// `SELECT LOWER(1)` is valid in SQLite, but not in PostgreSQL
+			// so we need to explicitly cast the value to text
+			Params: dbx.Params{placeholder: cast.ToString(resultVal)},
 		}, nil
 	}
 
@@ -399,6 +435,13 @@ func (r *RecordFieldResolver) loadCollection(collectionNameOrId string) (*Collec
 }
 
 func (r *RecordFieldResolver) registerJoin(tableName string, tableAlias string, on dbx.Expression) error {
+	// PostgreSQL only:
+	if on == nil {
+		// Note: SQLite allows join without `on` clause but PostgreSQL does not.
+		// Join without `on` clause is equivalent to `ON 1=1` clause.
+		on = dbx.NewExp("1=1")
+	}
+
 	newJoin := &search.Join{
 		TableName:  tableName,
 		TableAlias: tableAlias,

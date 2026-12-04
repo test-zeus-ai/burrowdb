@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"log"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +25,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/logger"
 	"github.com/pocketbase/pocketbase/tools/mailer"
 	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/store"
 	"github.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/pocketbase/pocketbase/tools/types"
@@ -31,7 +34,14 @@ import (
 )
 
 const (
+	/* SQLite:
 	DefaultDataMaxOpenConns int           = 120
+	*/
+	// PostgreSQL:
+	// Note: the default server side max connections limit in PostgreSQL is 100.
+	// Now: 20 Aux connections + 70 Data connections = 90 total connections.
+	// Leave some room for other connections (ex. pgAdmin, etc.).
+	DefaultDataMaxOpenConns int           = 70
 	DefaultDataMaxIdleConns int           = 15
 	DefaultAuxMaxOpenConns  int           = 20
 	DefaultAuxMaxIdleConns  int           = 3
@@ -69,7 +79,14 @@ type BaseAppConfig struct {
 	DataMaxIdleConns int
 	AuxMaxOpenConns  int
 	AuxMaxIdleConns  int
-	IsDev            bool
+	PostgresURL      string // eg: "postgres://user:pass@localhost:5432?sslmode=disable" (request pools; may point at a transaction-mode pooler)
+	// PostgresDirectURL is an optional second DSN that bypasses the pooler. It is used for session state
+	// that transaction pooling cannot carry: the realtime bridge LISTEN connections. Falls back to PostgresURL.
+	PostgresDirectURL string
+	PostgresDataDB    string // eg: "pb-data"
+	PostgresAuxDB     string // eg: "pb-auxiliary"
+	IsRealtimeBridge  bool
+	IsDev             bool
 }
 
 // ensures that the BaseApp implements the App interface.
@@ -222,8 +239,26 @@ func NewBaseApp(config BaseAppConfig) *BaseApp {
 	}
 
 	// apply config defaults
-	if app.config.DBConnect == nil {
+	// burrowDB: allow env-provided defaults so upstream tests/commands that
+	// construct a BaseApp without Postgres settings still work.
+	if app.config.PostgresURL == "" {
+		app.config.PostgresURL = os.Getenv("PB_POSTGRES_URL")
+	}
+	if app.config.PostgresDirectURL == "" {
+		app.config.PostgresDirectURL = os.Getenv("PB_POSTGRES_DIRECT_URL")
+	}
+	if app.config.PostgresURL != "" && app.config.PostgresDataDB == "" {
+		rnd := strings.ToLower(security.RandomString(8))
+		app.config.PostgresDataDB = "pb_" + rnd + "_data"
+		if app.config.PostgresAuxDB == "" {
+			app.config.PostgresAuxDB = "pb_" + rnd + "_aux"
+		}
+	}
+	if app.config.DBConnect == nil && app.config.PostgresURL == "" {
 		app.config.DBConnect = DefaultDBConnect
+	}
+	if app.config.DBConnect == nil {
+		app.config.DBConnect = PostgresDBConnectFunc(app.config.PostgresURL, app.config.PostgresDirectURL)
 	}
 	if app.config.DataMaxOpenConns <= 0 {
 		app.config.DataMaxOpenConns = DefaultDataMaxOpenConns
@@ -245,6 +280,39 @@ func NewBaseApp(config BaseAppConfig) *BaseApp {
 	app.registerBaseHooks()
 
 	return app
+}
+
+func NewBaseAppForTest(config BaseAppConfig) (*BaseApp, func()) {
+	var randomStr = security.RandomString(4)
+	var testAuxDB = "pb_test_" + randomStr + "_auxiliary_db"
+	var testDataDB = "pb_test_" + randomStr + "_data_db"
+
+	adminExec := func(stmt string) {
+		db, err := sql.Open("pgx", "postgres://user:pass@localhost:5432/postgres?sslmode=disable")
+		if err != nil {
+			return
+		}
+		defer db.Close()
+		db.Exec(stmt)
+	}
+	adminExec(`DROP DATABASE IF EXISTS "` + testAuxDB + `"`)
+	adminExec(`DROP DATABASE IF EXISTS "` + testDataDB + `"`)
+	adminExec(`CREATE DATABASE "` + testAuxDB + `"`)
+	adminExec(`CREATE DATABASE "` + testDataDB + `"`)
+
+	config.PostgresURL = "postgres://user:pass@localhost:5432/postgres?sslmode=disable"
+	config.PostgresAuxDB = testAuxDB
+	config.PostgresDataDB = testDataDB
+
+	app := NewBaseApp(config)
+
+	cleanup := func() {
+		defer app.ResetBootstrapState()
+		defer adminExec(`DROP DATABASE IF EXISTS "` + app.config.PostgresDataDB + `" WITH (FORCE)`)
+		defer adminExec(`DROP DATABASE IF EXISTS "` + app.config.PostgresAuxDB + `" WITH (FORCE)`)
+	}
+
+	return app, cleanup
 }
 
 // initHooks initializes all app hook handlers.
@@ -436,8 +504,12 @@ func (app *BaseApp) Bootstrap() error {
 			return err
 		}
 
-		if err := app.RunSystemMigrations(); err != nil {
-			return err
+		// A process that leaves migrations to a migrate step (PB_RUN_SYSTEM_MIGRATIONS=false) does not apply the system ones
+		// either: through a pooler they take ACCESS EXCLUSIVE locks while other replicas serve.
+		if os.Getenv("PB_RUN_SYSTEM_MIGRATIONS") != "false" {
+			if err := app.RunSystemMigrations(); err != nil {
+				return err
+			}
 		}
 
 		if err := app.ReloadCachedCollections(); err != nil {
@@ -512,6 +584,13 @@ func (app *BaseApp) ClearBootstrap() error {
 
 		return nil
 	})
+}
+
+// IsRealtimeBridgeEnabled returns whether the app is in realtime bridge mode.
+// If you need both realtime feature and horizontal scale support, you could
+// enable it. We will use Postgres's LISTEN/NOTIFY feature to sync realtime events.
+func (app *BaseApp) IsRealtimeBridgeEnabled() bool {
+	return app.config.IsRealtimeBridge
 }
 
 // DB returns the default app data.db builder instance.
@@ -615,6 +694,16 @@ func (app *BaseApp) AuxNonconcurrentDB() dbx.Builder {
 // DataDir returns the app data directory path.
 func (app *BaseApp) DataDir() string {
 	return app.config.DataDir
+}
+
+// PostgresDataDB returns the name of the main data db (default `data`) used by the app.
+func (app *BaseApp) PostgresDataDB() string {
+	return app.config.PostgresDataDB
+}
+
+// PostgresAuxDB returns the name of the auxiliary db (default `auxiliary`) used by the app.
+func (app *BaseApp) PostgresAuxDB() string {
+	return app.config.PostgresAuxDB
 }
 
 // EncryptionEnv returns the name of the app secret env key
@@ -1255,10 +1344,17 @@ func (app *BaseApp) OnBatchRequest() *hook.Hook[*BatchRequestEvent] {
 // Helpers
 // -------------------------------------------------------------------
 
-func (app *BaseApp) initDataDB() error {
-	dbPath := filepath.Join(app.DataDir(), dataDBFilename)
+// PostgresDirectDSNStoreKey is the app.Store() key holding the direct (non-pooled) DSN, with the data DB name.
+const PostgresDirectDSNStoreKey = "pb_postgres_direct_dsn"
 
-	concurrentDB, err := app.config.DBConnect(dbPath)
+func (app *BaseApp) initDataDB() error {
+	if app.config.PostgresDirectURL != "" {
+		if u, err := url.Parse(app.config.PostgresDirectURL); err == nil {
+			u.Path = app.config.PostgresDataDB
+			app.Store().Set(PostgresDirectDSNStoreKey, u.String())
+		}
+	}
+	concurrentDB, err := app.config.DBConnect(app.config.PostgresDataDB)
 	if err != nil {
 		return err
 	}
@@ -1266,20 +1362,34 @@ func (app *BaseApp) initDataDB() error {
 	concurrentDB.DB().SetMaxIdleConns(app.config.DataMaxIdleConns)
 	concurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
 
-	nonconcurrentDB, err := app.config.DBConnect(dbPath)
+	/* SQLite:
+	nonconcurrentDB, err := app.config.DBConnect(app.config.PostgresDataDB)
 	if err != nil {
 		return err
 	}
 	nonconcurrentDB.DB().SetMaxOpenConns(1)
 	nonconcurrentDB.DB().SetMaxIdleConns(1)
 	nonconcurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
+	*/
+	// PostgreSQL:
+	// Note: SQLite does not allow multiple write connections at the same time.
+	// But PostgreSQL allows. So there is no need to seperate the connections.
+	nonconcurrentDB := concurrentDB
 
 	if app.IsDev() {
 		nonconcurrentDB.QueryLogFunc = func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error) {
-			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			if err != nil {
+				color.HiRed("[%.2fms] %v, err: %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql), err)
+			} else {
+				color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			}
 		}
 		nonconcurrentDB.ExecLogFunc = func(ctx context.Context, t time.Duration, sql string, result sql.Result, err error) {
-			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			if err != nil {
+				color.HiRed("[%.2fms] %v, err: %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql), err)
+			} else {
+				color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			}
 		}
 		concurrentDB.QueryLogFunc = nonconcurrentDB.QueryLogFunc
 		concurrentDB.ExecLogFunc = nonconcurrentDB.ExecLogFunc
@@ -1291,6 +1401,7 @@ func (app *BaseApp) initDataDB() error {
 	return nil
 }
 
+/* SQLite:
 var sqlLogReplacements = []struct {
 	pattern     *regexp.Regexp
 	replacement string
@@ -1301,6 +1412,20 @@ var sqlLogReplacements = []struct {
 	{regexp.MustCompile(`\}\}([^'"])?`), "`$1"},
 	{regexp.MustCompile(`([^'"])?\[\[`), "$1`"},
 	{regexp.MustCompile(`\]\]([^'"])?`), "`$1"},
+	{regexp.MustCompile(`<nil>`), "NULL"},
+}
+*/
+// PostgreSQL:
+var sqlLogReplacements = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{regexp.MustCompile(`\[\[([^\[\]\{\}\.]+)\.([^\[\]\{\}\.]+)\]\]`), `"$1"."$2"`},
+	{regexp.MustCompile(`\{\{([^\[\]\{\}\.]+)\.([^\[\]\{\}\.]+)\}\}`), `"$1"."$2"`},
+	{regexp.MustCompile(`([^'"])\{\{`), `$1"`},
+	{regexp.MustCompile(`\}\}([^'"])`), `"$1`},
+	{regexp.MustCompile(`([^'"])\[\[`), `$1"`},
+	{regexp.MustCompile(`\]\]([^'"])`), `"$1`},
 	{regexp.MustCompile(`<nil>`), "NULL"},
 }
 
@@ -1318,9 +1443,7 @@ func normalizeSQLLog(sql string) string {
 func (app *BaseApp) initAuxDB() error {
 	// note: renamed to "auxiliary" because "aux" is a reserved Windows filename
 	// (see https://github.com/pocketbase/pocketbase/issues/5607)
-	dbPath := filepath.Join(app.DataDir(), auxDBFilename)
-
-	concurrentDB, err := app.config.DBConnect(dbPath)
+	concurrentDB, err := app.config.DBConnect(app.config.PostgresAuxDB)
 	if err != nil {
 		return err
 	}
@@ -1328,13 +1451,17 @@ func (app *BaseApp) initAuxDB() error {
 	concurrentDB.DB().SetMaxIdleConns(app.config.AuxMaxIdleConns)
 	concurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
 
-	nonconcurrentDB, err := app.config.DBConnect(dbPath)
+	/* SQLite:
+	nonconcurrentDB, err := app.config.DBConnect(app.config.PostgresAuxDB)
 	if err != nil {
 		return err
 	}
 	nonconcurrentDB.DB().SetMaxOpenConns(1)
 	nonconcurrentDB.DB().SetMaxIdleConns(1)
 	nonconcurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
+	*/
+	// PostgreSQL:
+	nonconcurrentDB := concurrentDB
 
 	app.auxConcurrentDB = concurrentDB
 	app.auxNonconcurrentDB = nonconcurrentDB
@@ -1448,22 +1575,8 @@ func (app *BaseApp) registerBaseHooks() {
 		Priority: 999,
 	})
 
-	app.Cron().Add("__pbDBOptimize__", "0 0 * * *", func() {
-		_, execErr := app.NonconcurrentDB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute()
-		if execErr != nil {
-			app.Logger().Warn("Failed to run periodic PRAGMA wal_checkpoint for the main DB", slog.String("error", execErr.Error()))
-		}
-
-		_, execErr = app.AuxNonconcurrentDB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute()
-		if execErr != nil {
-			app.Logger().Warn("Failed to run periodic PRAGMA wal_checkpoint for the auxiliary DB", slog.String("error", execErr.Error()))
-		}
-
-		_, execErr = app.NonconcurrentDB().NewQuery("PRAGMA optimize").Execute()
-		if execErr != nil {
-			app.Logger().Warn("Failed to run periodic PRAGMA optimize", slog.String("error", execErr.Error()))
-		}
-	})
+	// No periodic PRAGMA wal_checkpoint / PRAGMA optimize here: this fork is Postgres only, where they are errors every night
+	// ("syntax error at or near PRAGMA") and where autovacuum and the planner statistics are the database's own business.
 
 	app.registerSettingsHooks()
 	app.registerAutobackupHooks()

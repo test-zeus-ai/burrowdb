@@ -340,7 +340,11 @@ func (r *runner) processRequestBodyEachModifier(bodyField Field) (*search.Resolv
 
 	placeholder := "dataEach" + security.PseudorandomString(8)
 	cleanFieldName := inflector.Columnify(bodyField.GetName())
+	/* SQLite:
 	jeTable := fmt.Sprintf("json_each({:%s})", placeholder)
+	*/
+	// PostgreSQL:
+	jeTable := dbutils.JSONEachByPlaceholder(placeholder)
 	jeAlias := "__dataEach_je_" + cleanFieldName + r.resolver.joinAliasSuffix
 
 	err = r.resolver.registerJoin(jeTable, jeAlias, nil)
@@ -359,7 +363,7 @@ func (r *runner) processRequestBodyEachModifier(bodyField Field) (*search.Resolv
 
 	if r.withMultiMatch {
 		placeholder2 := "mm" + placeholder
-		jeTable2 := fmt.Sprintf("json_each({:%s})", placeholder2)
+		jeTable2 := dbutils.JSONEachByPlaceholder(placeholder2)
 		jeAlias2 := "__mm_" + jeAlias
 
 		r.multiMatch.Joins = append(r.multiMatch.Joins, &search.Join{
@@ -814,6 +818,11 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		Identifier: "[[" + r.activeTableAlias + "." + cleanFieldName + "]]",
 	}
 
+	// PostgreSQL only: single-valued plain columns carry their type, see search.alignOperands
+	if mv, multi := field.(MultiValuer); (!multi || !mv.IsMultiple()) && modifier == "" && field.Type() != FieldTypeJSON {
+		result.ColumnType = field.Type()
+	}
+
 	if r.withMultiMatch {
 		r.multiMatch.ValueIdentifier = "[[" + r.multiMatchActiveTableAlias + "." + cleanFieldName + "]]"
 		result.MultiMatchSubQuery = r.multiMatch
@@ -830,6 +839,11 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		}
 	}
 
+	// PostgreSQL only: an unset date is NULL here, '' on SQLite, and the two sort apart.
+	if field.Type() == FieldTypeDate {
+		result.NullsSmallest = true
+	}
+
 	// wrap in json_extract to ensure that top-level primitives
 	// stored as json work correctly when compared to their SQL equivalent
 	// (https://github.com/pocketbase/pocketbase/issues/4068)
@@ -838,6 +852,16 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		result.Identifier = dbutils.JSONExtract(r.activeTableAlias+"."+cleanFieldName, "")
 		if r.withMultiMatch {
 			r.multiMatch.ValueIdentifier = dbutils.JSONExtract(r.multiMatchActiveTableAlias+"."+cleanFieldName, "")
+		}
+	}
+
+	// PostgreSQL only: multi-value select/relation/file columns are jsonb arrays; the explicit
+	// `::jsonb` is the type hint that lets typeAwareJoin cast the other operand safely
+	// (instead of PG trying to parse the literal as json).
+	if mv, ok := field.(MultiValuer); ok && mv.IsMultiple() {
+		result.Identifier += "::jsonb"
+		if r.withMultiMatch {
+			r.multiMatch.ValueIdentifier += "::jsonb"
 		}
 	}
 

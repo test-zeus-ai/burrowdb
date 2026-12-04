@@ -36,6 +36,9 @@ func TestSortFieldBuildExpr(t *testing.T) {
 
 	for _, s := range scenarios {
 		t.Run(fmt.Sprintf("%s_%s", s.sortField.Name, s.sortField.Name), func(t *testing.T) {
+			if s.sortField.Name == "@rowid" {
+				pgSkip(t, "@rowid sorts by the SQLite implicit rowid; PG has no stable equivalent")
+			}
 			result, err := s.sortField.BuildExpr(resolver)
 
 			hasErr := err != nil

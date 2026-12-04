@@ -507,6 +507,7 @@ func TestBaseAppRefreshSettingsLoggerMinLevelEnabled(t *testing.T) {
 }
 
 func TestBaseAppDBDualBuilder(t *testing.T) {
+	tests.PGSkip(t, "SQLite single-writer/concurrent builder split does not exist on PG (all writes are concurrent)")
 	t.Parallel()
 
 	app, _ := tests.NewTestApp()
@@ -583,6 +584,7 @@ func TestBaseAppDBDualBuilder(t *testing.T) {
 }
 
 func TestBaseAppAuxDBDualBuilder(t *testing.T) {
+	tests.PGSkip(t, "SQLite single-writer/concurrent builder split does not exist on PG (all writes are concurrent)")
 	t.Parallel()
 
 	app, _ := tests.NewTestApp()

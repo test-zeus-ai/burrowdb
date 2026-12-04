@@ -31,14 +31,17 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// burrowDB: two processes of one install share the databases, not only the data dir
 	app2 := core.NewBaseApp(core.BaseAppConfig{
-		DataDir: tmpDir,
+		DataDir:        tmpDir,
+		PostgresDataDB: app1.PostgresDataDB(),
+		PostgresAuxDB:  app1.PostgresAuxDB(),
 	})
 	if err := app2.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
 
-	timeout := time.After(3 * time.Second)
+	timeout := time.After(10 * time.Second) // burrowDB: database bootstrap is slower than a local file
 	done := make(chan struct{})
 
 	app1.OnSettingsReload().BindFunc(func(e *core.SettingsReloadEvent) error {
@@ -103,8 +106,11 @@ func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// burrowDB: two processes of one install share the databases, not only the data dir
 	app2 := core.NewBaseApp(core.BaseAppConfig{
-		DataDir: tmpDir,
+		DataDir:        tmpDir,
+		PostgresDataDB: app1.PostgresDataDB(),
+		PostgresAuxDB:  app1.PostgresAuxDB(),
 	})
 	if err := app2.Bootstrap(); err != nil {
 		t.Fatal(err)
@@ -145,7 +151,8 @@ func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 		for {
 			select {
 			case <-ticker.C:
-				if len(testQueries.Get("concurrent")) == 1 {
+				// burrowDB: on PostgreSQL both builders share one pool, so the reload is logged on either
+				if len(testQueries.Get("concurrent"))+len(testQueries.Get("nonconcurrent")) == 1 {
 					sem.Release(1)
 					return
 				}
@@ -173,18 +180,13 @@ func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 	ticker.Stop()
 	done <- true
 
-	nonconcurrentQueries := testQueries.Get("nonconcurrent")
-	concurrentQueries := testQueries.Get("concurrent")
-
-	if len(nonconcurrentQueries) != 0 {
-		t.Fatalf("Expected 0 concurrent queries, got %d (%v)", len(nonconcurrentQueries), nonconcurrentQueries)
-	}
-	if len(concurrentQueries) != 1 {
-		t.Fatalf("Expected 1 concurrent query, got %d (%v)", len(concurrentQueries), concurrentQueries)
+	queries := append(testQueries.Get("concurrent"), testQueries.Get("nonconcurrent")...)
+	if len(queries) != 1 {
+		t.Fatalf("Expected 1 reload query, got %d (%v)", len(queries), queries)
 	}
 
-	expectedQuery := "SELECT {{_collections}}.* FROM `_collections` ORDER BY `rowid` ASC"
-	if concurrentQueries[0] != expectedQuery {
-		t.Fatalf("Expected query\n%s\ngot\n%s", expectedQuery, concurrentQueries[0])
+	expectedQuery := `SELECT {{_collections}}.* FROM "_collections" ORDER BY "ctid" ASC`
+	if queries[0] != expectedQuery {
+		t.Fatalf("Expected query\n%s\ngot\n%s", expectedQuery, queries[0])
 	}
 }

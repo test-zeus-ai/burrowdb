@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -173,7 +174,7 @@ func Serve(app core.App, config ServeConfig) error {
 		Func: func(te *core.TerminateEvent) error {
 			cancelBaseCtx()
 
-			ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
 			defer cancel()
 
 			wg.Add(1)
@@ -329,4 +330,16 @@ func (s *serverErrorLogWriter) Write(p []byte) (int, error) {
 	s.app.Logger().Debug(strings.TrimSpace(string(p)))
 
 	return len(p), nil
+}
+
+// shutdownTimeout is how long the HTTP server waits for in-flight requests and open streams (SSE) on termination.
+// PB_SHUTDOWN_TIMEOUT overrides the 1 second PocketBase uses; behind a rolling deploy a second cuts every request and
+// stream still in flight when the pod is told to stop.
+func shutdownTimeout() time.Duration {
+	if v := os.Getenv("PB_SHUTDOWN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 1 * time.Second
 }

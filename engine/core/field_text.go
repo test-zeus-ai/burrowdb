@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"regexp"
 	"strings"
 
@@ -164,6 +165,13 @@ func (f *TextField) ColumnType(app App) string {
 		// note: the default is just a last resort fallback to avoid empty
 		// string values in case the record was inserted with raw sql and
 		// it is not actually used when operating with the db abstraction
+		/* SQLite:
+		return "TEXT PRIMARY KEY DEFAULT ('r'||lower(hex(randomblob(7)))) NOT NULL"
+		*/
+		// PostgreSQL:
+		if f.Pattern == security.PredefinedAutoGeneratePattern_uuidv7 {
+			return "UUID PRIMARY KEY DEFAULT uuid_generate_v7() NOT NULL"
+		}
 		return "TEXT PRIMARY KEY DEFAULT ('r'||lower(hex(randomblob(7)))) NOT NULL"
 	}
 
@@ -250,9 +258,17 @@ func (f *TextField) ValidatePlainValue(value string) error {
 	}
 
 	if f.Pattern != "" {
-		match, _ := regexp.MatchString(f.Pattern, value)
-		if !match {
-			return validation.NewError("validation_invalid_format", "Invalid value format.")
+		switch f.Pattern {
+		case security.PredefinedAutoGeneratePattern_uuidv7:
+			// validate uuid v7 format
+			if _, err := uuid.Parse(value); err != nil {
+				return validation.NewError("validation_invalid_format", "Invalid UUID format")
+			}
+		default:
+			match, _ := regexp.MatchString(f.Pattern, value)
+			if !match {
+				return validation.NewError("validation_invalid_format", "Invalid value format")
+			}
 		}
 	}
 
@@ -337,7 +353,7 @@ func (f *TextField) checkAutogeneratePattern(value any) error {
 		if err := f.ValidatePlainValue(generated); err != nil {
 			return validation.NewError(
 				"validation_invalid_autogenerate_pattern_value",
-				fmt.Sprintf("The provided autogenerate pattern could produce invalid field values, ex.: %q", generated),
+				fmt.Sprintf("The provided autogenerate pattern could produce invalid field values, ex.: %q. Error: %v", generated, err),
 			)
 		}
 	}
