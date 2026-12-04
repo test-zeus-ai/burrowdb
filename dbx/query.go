@@ -366,10 +366,43 @@ func (q *Query) Rows() (rows *Rows, err error) {
 }
 
 func (q *Query) execWrap(op func() error) error {
-	if q.execHook != nil {
-		return q.execHook(q, op)
+	run := op
+	if q.retriesStaleDescription() {
+		run = func() error {
+			err := op()
+			if IsStaleDescription(err) {
+				// pgx dropped the stale description when the statement failed; the second try describes it again.
+				return op()
+			}
+			return err
+		}
 	}
-	return op()
+	if q.execHook != nil {
+		return q.execHook(q, run)
+	}
+	return run()
+}
+
+// retriesStaleDescription reports whether a statement may be sent a second time after a stale-description error:
+// only outside a transaction (the error aborts a transaction) and not for a prepared statement.
+func (q *Query) retriesStaleDescription() bool {
+	if q.stmt != nil {
+		return false
+	}
+	_, isDB := q.executor.(*sql.DB)
+	return isDB
+}
+
+// IsStaleDescription reports the error PostgreSQL gives when a connection's cached description of a statement no
+// longer matches the table, after a column was added or removed by another connection or replica. The statement is
+// fine and succeeds when described again.
+func IsStaleDescription(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "cached plan must not change result type") ||
+		(strings.Contains(msg, "bind message has") && strings.Contains(msg, "result formats"))
 }
 
 // replacePlaceholders converts a list of named parameters into a list of anonymous parameters.

@@ -95,6 +95,7 @@ func bindRealtimeBridge(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
+		resetIdleDBConnections(e.App)
 		BroadcastClusterReload(e.App, "collection_updated")
 		return nil
 	}
@@ -112,6 +113,13 @@ func bindRealtimeBridge(app core.App) {
 	}
 	app.OnModelAfterCreateSuccess("_params").BindFunc(settingsChanged)
 	app.OnModelAfterUpdateSuccess("_params").BindFunc(settingsChanged)
+}
+
+// resetIdleDBConnections drops pooled connections that may hold descriptions of the old table shape.
+func resetIdleDBConnections(app core.App) {
+	if r, ok := app.(interface{ ResetIdleDBConnections() }); ok {
+		r.ResetIdleDBConnections()
+	}
 }
 
 // BroadcastClusterReload tells every replica (this one included) to reload a cache:
@@ -205,6 +213,7 @@ func (t *RealtimeBridge) listenSharedBridgeChannelLoop(ctx context.Context) {
 				}
 			}
 		case "collection_updated":
+			resetIdleDBConnections(t.app)
 			_ = t.app.ReloadCachedCollections()
 		case "settings_updated":
 			_ = t.app.ReloadSettings()

@@ -65,9 +65,11 @@ func Serve(app core.App, config ServeConfig) error {
 	}
 
 	// ensure that the latest migrations are applied before starting the server
-	err := app.RunAllMigrations()
-	if err != nil {
-		return err
+	// (burrowDB: unless a separate migrate step owns them, PB_RUN_SYSTEM_MIGRATIONS=false)
+	if os.Getenv("PB_RUN_SYSTEM_MIGRATIONS") != "false" {
+		if err := app.RunAllMigrations(); err != nil {
+			return err
+		}
 	}
 
 	pbRouter, err := NewRouter(app)
