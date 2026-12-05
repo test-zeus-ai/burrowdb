@@ -20,11 +20,14 @@ or comment on an issue first.
 ## Done in 0.1.0
 
 - The image at `ghcr.io/test-zeus-ai/burrowdb` and signed binaries for Linux, macOS and Windows.
-- CI: unit tests, the engine suite on PostgreSQL 15, 16 and 17, the cluster end-to-end suite,
-  `helm lint`, `terraform validate`.
+- CI: unit tests on PostgreSQL 17 with pgbouncer, `helm lint`, kubeconform, `terraform validate`, the
+  image build.
 - A public repository with a documentation site.
 
 ## Before 0.2.0
+
+- Run the engine suite on PostgreSQL 15, 16 and 17 and the cluster end-to-end suite in CI. Today they run
+  locally (see AGENTS.md).
 
 - Apply the AWS, GCP and Azure modules against real accounts and fix what that finds. Today they only
   pass `terraform validate`.
