@@ -7,6 +7,13 @@ description: Write or review PocketBase JS hooks (pb_hooks/*.pb.js) so they beha
 
 Hooks are the same PocketBase JSVM API. What changes is that several processes load them.
 
+The JSVM API itself is documented by PocketBase:
+[Extend with JavaScript](https://pocketbase.io/docs/js-overview/),
+[Event hooks](https://pocketbase.io/docs/js-event-hooks/), [Routing](https://pocketbase.io/docs/js-routing/),
+[Database](https://pocketbase.io/docs/js-database/), [Jobs scheduling](https://pocketbase.io/docs/js-jobs-scheduling/),
+[Sending emails](https://pocketbase.io/docs/js-sending-emails/). This skill covers only what changes with many
+processes. JS console commands (`$app.rootCmd.addCommand`) cannot be run on burrowDB.
+
 ## What runs where
 
 | Hook | Runs on |

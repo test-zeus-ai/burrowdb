@@ -302,7 +302,8 @@ in), and views, files and JSON filters working. See
 
 ## What is different from PocketBase
 
-burrowDB aims to be a drop-in PocketBase. These are the honest differences:
+burrowDB aims to be a drop-in PocketBase: build your app with the
+[PocketBase docs](https://pocketbase.io/docs/). These are the honest differences:
 
 - **SQL is PostgreSQL.** Filters and the API behave as on SQLite, but anything you write as raw SQL
   (`$app.db()` in hooks, view collection queries, `burrow sql`) is PostgreSQL SQL. Backtick-quoted
@@ -344,8 +345,29 @@ The [roadmap](ROADMAP.md) lists what is next. The design record is [docs/DESIGN.
 
 ## Documentation
 
-- [Guides](docs/guide/index.md): quick start, architecture, configuration, Kubernetes, clouds, CLI,
-  coding agents, migrating, operations, hooks at scale.
+The docs site is [test-zeus-ai.github.io/burrowdb](https://test-zeus-ai.github.io/burrowdb/).
+
+**Building your app: use the PocketBase docs.** burrowDB runs PocketBase v0.40.5, so
+[pocketbase.io/docs](https://pocketbase.io/docs/) is the reference for everything you build on it.
+[Using the PocketBase docs](docs/guide/pocketbase-docs.md) lists every page and what differs, if anything.
+The ones you will use most:
+
+| Topic | PocketBase docs |
+| --- | --- |
+| Collections, fields, view collections | [Collections](https://pocketbase.io/docs/collections/) |
+| Who can read and write what | [API rules and filters](https://pocketbase.io/docs/api-rules-and-filters/) |
+| Sign-in: password, OAuth2, OTP, MFA | [Authentication](https://pocketbase.io/docs/authentication/) |
+| Files and thumbnails | [Files upload and handling](https://pocketbase.io/docs/files-handling/) |
+| Relations and `expand` | [Working with relations](https://pocketbase.io/docs/working-with-relations/) |
+| JavaScript and Dart SDKs | [Client-side SDKs](https://pocketbase.io/docs/client-side-sdks/) |
+| REST API | [Records API](https://pocketbase.io/docs/api-records/), [Realtime API](https://pocketbase.io/docs/api-realtime/) |
+| Server-side JavaScript | [Extend with JavaScript](https://pocketbase.io/docs/js-overview/), [Event hooks](https://pocketbase.io/docs/js-event-hooks/), [Routing](https://pocketbase.io/docs/js-routing/), [Jobs scheduling](https://pocketbase.io/docs/js-jobs-scheduling/) |
+
+**Running burrowDB: use these docs.**
+
+- [Guides](docs/guide/index.md): quick start, tutorial, architecture, configuration, Kubernetes, clouds,
+  CLI, coding agents, migrating, operations, hooks at scale.
+- [burrowDB and PocketBase](docs/guide/compatibility.md): every difference, with the reason.
 - [AGENTS.md](AGENTS.md) for coding agents working on this repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md).
 

@@ -105,6 +105,7 @@ nav:
       - Coding agents: guide/coding-agents.md
       - Hooks at scale: guide/hooks-at-scale.md
       - burrowDB and PocketBase: guide/compatibility.md
+      - Using the PocketBase docs: guide/pocketbase-docs.md
       - Migrate from PocketBase: guide/migrate-from-pocketbase.md
   - Deploy:
       - Kubernetes: guide/kubernetes.md

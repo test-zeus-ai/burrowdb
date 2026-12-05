@@ -8,6 +8,14 @@ description: Connect a web, mobile or server app to burrowDB with the official P
 burrowDB serves the PocketBase API unchanged, so the PocketBase SDKs work as they are. Only the base
 URL changes.
 
+## Reference
+
+The PocketBase docs describe the client side exactly: [Client-side SDKs](https://pocketbase.io/docs/client-side-sdks/),
+[Authentication](https://pocketbase.io/docs/authentication/), [Records API](https://pocketbase.io/docs/api-records/),
+[Realtime API](https://pocketbase.io/docs/api-realtime/), [Files](https://pocketbase.io/docs/files-handling/).
+What differs on burrowDB, page by page:
+[Using the PocketBase docs](https://test-zeus-ai.github.io/burrowdb/guide/pocketbase-docs/).
+
 ## Rules
 
 - Read the URL from configuration (`PUBLIC_BURROW_URL`, `VITE_BURROW_URL`, ...); never hard-code a
