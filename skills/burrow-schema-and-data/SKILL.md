@@ -5,6 +5,17 @@ description: Design and change burrowDB (PocketBase-on-PostgreSQL) collections, 
 
 # Schema and data
 
+## Reference
+
+Collections, fields, rules and filters are PocketBase's:
+[Collections](https://pocketbase.io/docs/collections/),
+[API rules and filters](https://pocketbase.io/docs/api-rules-and-filters/),
+[Working with relations](https://pocketbase.io/docs/working-with-relations/),
+[Collections API](https://pocketbase.io/docs/api-collections/),
+[JS migrations](https://pocketbase.io/docs/js-migrations/). Raw SQL (views, `$app.db()`, `burrow sql`) is
+PostgreSQL. What differs, page by page:
+[Using the PocketBase docs](https://test-zeus-ai.github.io/burrowdb/guide/pocketbase-docs/).
+
 ## Rules
 
 - Schema is code: export it, change the JSON, import it, commit it. Prefer

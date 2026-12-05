@@ -4,7 +4,8 @@ Short guides, one task each. Start with the [Quick start](quickstart.md).
 
 burrowDB is [PocketBase](https://pocketbase.io) on PostgreSQL with many replicas. Everything about
 collections, API rules, auth, the SDKs and hooks is in the [PocketBase docs](https://pocketbase.io/docs/)
-and applies unchanged, except where these guides say otherwise.
+and applies unchanged, except where these guides say otherwise. [Using the PocketBase docs](pocketbase-docs.md)
+maps each PocketBase page to what differs.
 
 ## Start here
 
@@ -14,6 +15,7 @@ and applies unchanged, except where these guides say otherwise.
 | [Tutorial](tutorial.md) | Step by step with screenshots: the dashboard, a collection with rules, the SDK, realtime, a hook, a backup |
 | [Videos](videos.md) | Short walkthroughs with a voice-over and subtitles |
 | [burrowDB and PocketBase](compatibility.md) | What works unchanged, what works with a caveat, what is not supported |
+| [Using the PocketBase docs](pocketbase-docs.md) | Every PocketBase docs page, and whether it applies to burrowDB as written |
 | [Architecture](architecture.md) | Roles, the two connections, cron leases, the realtime bridge, the migrate step, files, what is different from PocketBase |
 | [Configuration](configuration.md) | Every `BURROW_*` variable, the server flags, and a summary of the Helm values |
 

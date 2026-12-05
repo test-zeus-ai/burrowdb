@@ -10,7 +10,7 @@ lists every changed file). PocketBase's own test suite runs against PostgreSQL i
 few tests that cannot pass there are skipped with a reason, listed below.
 
 This page is the complete list of differences. Anything it does not mention behaves as the
-[PocketBase documentation](https://pocketbase.io/docs/) says.
+[PocketBase documentation](https://pocketbase.io/docs/) says. [Using the PocketBase docs](pocketbase-docs.md) goes through the PocketBase docs page by page.
 
 !!! note "Documentation policy"
     The PocketBase documentation stays the reference for the REST API, the SDKs, collections, API rules,
@@ -43,7 +43,7 @@ This page is the complete list of differences. Anything it does not mention beha
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| JS hooks (`pb_hooks/*.pb.js`) | <span class="bdb-caveat">Caveat</span> | Load and run unchanged, but on every replica: in-memory state (`$app.store()`, globals) is per replica, and side effects must be safe to repeat. See [Hooks at scale](hooks-at-scale.md). |
+| JS hooks (`pb_hooks/*.pb.js`) | <span class="bdb-caveat">Caveat</span> | Load and run unchanged, but on every replica, and only when a process starts (no file watcher; restart the replicas after a change): in-memory state (`$app.store()`, globals) is per replica, and side effects must be safe to repeat. See [Hooks at scale](hooks-at-scale.md). |
 | `cronAdd` and the built-in jobs | <span class="bdb-caveat">Caveat</span> | Run only on `worker` (or `all`) processes, once per tick across the whole cluster. API replicas never run them. |
 | JS migrations (`pb_migrations/*.js`) | <span class="bdb-caveat">Caveat</span> | Applied once per deploy by the migrate step, under a lock, not by every replica. Automatic migration files from dashboard changes are off unless `BURROW_AUTOMIGRATE=true`. |
 | Raw SQL in hooks (`$app.db()`) | <span class="bdb-caveat">Caveat</span> | PostgreSQL SQL. See [Raw SQL is PostgreSQL](#raw-sql-is-postgresql). |
@@ -58,7 +58,7 @@ This page is the complete list of differences. Anything it does not mention beha
 | Backups API and dashboard page | <span class="bdb-caveat">Caveat</span> | Same zip on the outside; inside are `pg_dump` archives instead of SQLite files. A PocketBase backup cannot be restored into burrowDB, or the reverse: use [Migrate from PocketBase](migrate-from-pocketbase.md). A restore swaps databases for the whole cluster. |
 | SQL console | <span class="bdb-caveat">Caveat</span> | PostgreSQL SQL. Each statement runs in a transaction (reads are read-only) with a time limit. `COPY`, server file functions, role and extension changes and session `SET` are refused. `BURROW_SQL_CONSOLE=off` or `readonly` restricts it further. See [Operations](operations.md). |
 | Rate limiter | <span class="bdb-caveat">Caveat</span> | Counts per replica: with N replicas the effective limit is up to N times the configured one. |
-| Server commands (`serve`, `migrate`, `superuser`) | <span class="bdb-caveat">Caveat</span> | The same commands under `burrow` (`burrow serve`, `burrow superuser upsert`). `burrow migrate` applies migrations once for the cluster before replicas start. The first superuser can also come from `BURROW_SUPERUSER_EMAIL` and `BURROW_SUPERUSER_PASSWORD`. See [The burrow command](cli.md). |
+| Server commands (`serve`, `migrate`, `superuser`) | <span class="bdb-caveat">Caveat</span> | The same commands under `burrow` (`burrow serve`, `burrow superuser upsert`). `burrow migrate` applies migrations once for the cluster before replicas start. The first superuser can also come from `BURROW_SUPERUSER_EMAIL` and `BURROW_SUPERUSER_PASSWORD`. Console commands added from JS hooks cannot be run: `burrow` hands only these three to the engine. See [The burrow command](cli.md). |
 | Single binary, data in `pb_data` | <span class="bdb-no">Not supported</span> | burrowDB needs PostgreSQL. `burrow up local` brings it up with Docker in one command. |
 
 ## Raw SQL is PostgreSQL
