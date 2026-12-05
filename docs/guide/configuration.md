@@ -1,3 +1,8 @@
+---
+title: "Configuration"
+description: "Every burrowDB setting: PostgreSQL and pgbouncer URLs, S3 storage, replica roles, SMTP, settings from environment variables."
+---
+
 # Configuration
 
 burrowDB is configured with environment variables. The server reads `BURROW_*` variables; the CLI reads

@@ -1,5 +1,5 @@
 ---
-description: What works unchanged when you move an app from PocketBase to burrowDB, what works with a caveat, and what is not supported.
+description: "What works unchanged when you move an app from PocketBase to burrowDB, what works with a caveat, and what is not supported."
 ---
 
 # burrowDB and PocketBase

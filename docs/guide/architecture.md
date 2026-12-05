@@ -1,3 +1,8 @@
+---
+title: "Architecture: how PocketBase scales horizontally on PostgreSQL"
+description: "How burrowDB runs PocketBase as many stateless replicas: PostgreSQL storage, LISTEN/NOTIFY realtime, cron leases, S3 files and pgbouncer."
+---
+
 # Architecture
 
 burrowDB is PocketBase with its storage and process model changed so that many processes can serve

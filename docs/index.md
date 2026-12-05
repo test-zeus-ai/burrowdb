@@ -1,6 +1,6 @@
 ---
-title: burrowDB - PocketBase on PostgreSQL, scaled out
-description: burrowDB is PocketBase on PostgreSQL that scales horizontally. The same API, dashboard, SDKs and JS hooks, with many replicas and one-command deploys. Open source by TestZeus.
+title: "PocketBase on PostgreSQL, scaled out"
+description: "burrowDB is PocketBase on PostgreSQL that scales horizontally. The same API, dashboard, SDKs and JS hooks, with many replicas and one-command deploys. Open source by TestZeus."
 hide:
   - navigation
   - toc
