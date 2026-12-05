@@ -6,6 +6,10 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
+The engine moves to PocketBase v0.40.6 and burrowDB moves to the MIT License.
+
 ### Changed
 
 - The engine is now PocketBase v0.40.6 (from v0.40.5): extra bucket path escape checks in the local
@@ -14,6 +18,16 @@ All notable changes to burrowDB are listed here. The format follows
   fixes. PocketBase's new `update` command is included in the engine but `burrow` does not expose it.
 - burrowDB is now licensed under the MIT License, the same as PocketBase. Version 0.1.0 was released
   under Apache-2.0.
+- Dependencies: pgx 5.13, pgbouncer 1.24.1, Alpine 3.24, newer `golang.org/x` modules, goja and regexp2.
+  PostgreSQL major versions are no longer proposed by Dependabot (a major needs `pg_upgrade` and a
+  matching `pg_dump`), and the dashboard's packages follow PocketBase releases.
+
+### Docs
+
+- [Using the PocketBase docs](https://test-zeus-ai.github.io/burrowdb/guide/pocketbase-docs/): every
+  PocketBase docs page and whether it applies to burrowDB as written.
+- An [FAQ](https://test-zeus-ai.github.io/burrowdb/guide/faq/), a title and description on every docs
+  page, and a social card for link previews.
 
 ## [0.1.0] - 2026-12-05
 
@@ -55,10 +69,6 @@ Kubernetes, AWS, Google Cloud and Azure.
   digests.
 - CI: actions pinned by commit SHA, kubeconform, `terraform fmt`, shellcheck; Dependabot; a tag-only
   release workflow that publishes a signed multi-arch image and binaries with SBOMs.
-
-## [0.1.0] - unreleased
-
-The first version. Not released yet.
 
 ### Added
 
