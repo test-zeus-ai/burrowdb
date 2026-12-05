@@ -1,11 +1,11 @@
 # Engine patches
 
 `engine/` is [PocketBase](https://github.com/pocketbase/pocketbase) at the tag in `UPSTREAM_VERSION`
-(v0.40.5), and `../dbx/` is [pocketbase/dbx](https://github.com/pocketbase/dbx) at the tag in
+(v0.40.6), and `../dbx/` is [pocketbase/dbx](https://github.com/pocketbase/dbx) at the tag in
 `../dbx/UPSTREAM_VERSION` (v1.12.0). Both are MIT-licensed; their license files stay in place.
 
 The PostgreSQL port is based on [fondoger/pocketbase](https://github.com/fondoger/pocketbase), applied to
-v0.40.5. The clustering patches (realtime bridge, cron guard, outage handling, PostgreSQL backups,
+v0.40.6. The clustering patches (realtime bridge, cron guard, outage handling, PostgreSQL backups,
 statement safety under pgbouncer) are burrowDB's.
 
 This file lists every file that differs from upstream, grouped by purpose. The repository history keeps
