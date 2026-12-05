@@ -1,0 +1,154 @@
+# burrowDB on one machine: PostgreSQL, pgbouncer, MinIO, a one-shot migrate step, API replicas, a cron worker and
+# an nginx edge in front. Brought up by `burrow up local`, which writes .env next to this file with generated secrets.
+#
+#   docker compose -p burrowdb up -d --wait --scale api=3
+#
+# The API replicas talk to PostgreSQL through pgbouncer (transaction pooling). DDL, LISTEN/NOTIFY (realtime across
+# replicas) and backups use the direct connection. Every burrow process connects as "burrow", an ordinary role with
+# LOGIN and CREATEDB (postgres-init/10-app-role.sh), never as a superuser.
+name: burrowdb
+
+x-burrow-env: &burrow-env
+  BURROW_POSTGRES_URL: postgres://burrow:${POSTGRES_PASSWORD}@pgbouncer:5432/postgres?sslmode=disable
+  BURROW_POSTGRES_DIRECT_URL: postgres://burrow:${POSTGRES_PASSWORD}@postgres:5432/postgres?sslmode=disable
+  BURROW_DATA_DB: burrow_data
+  BURROW_AUX_DB: burrow_aux
+  BURROW_ENCRYPTION_KEY: ${BURROW_ENCRYPTION_KEY}
+  BURROW_APP_NAME: ${BURROW_APP_NAME:-burrowDB}
+  BURROW_APP_URL: http://127.0.0.1:${BURROW_PORT:-8090}
+  BURROW_S3_ENDPOINT: http://minio:9000
+  BURROW_S3_BUCKET: burrow
+  BURROW_S3_REGION: us-east-1
+  BURROW_S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+  BURROW_S3_SECRET: ${MINIO_ROOT_PASSWORD}
+  BURROW_S3_FORCE_PATH_STYLE: "true"
+  BURROW_BACKUPS_S3_BUCKET: burrow-backups
+  BURROW_BACKUPS_CRON: ${BURROW_BACKUPS_CRON:-0 3 * * *}
+  BURROW_BACKUPS_MAX_KEEP: "7"
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}   # the init script removes it from postgres and gives it to burrow
+      BURROW_APP_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+    # jit off: PocketBase's short, generic queries only pay JIT's compile time.
+    command: ["postgres", "-c", "jit=off", "-c", "max_connections=200", "-c", "shared_buffers=256MB",
+              "-c", "idle_in_transaction_session_timeout=60s"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.0-p1@sha256:d5d4986bed01917813c138c95fbd0ecbc15db8383c5e19dbb75a4444a2f579a0
+    environment:
+      DB_HOST: postgres
+      DB_USER: burrow
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "2000"
+      DEFAULT_POOL_SIZE: "20"
+      RESERVE_POOL_SIZE: "5"
+      MAX_DB_CONNECTIONS: "80"
+      MAX_PREPARED_STATEMENTS: "200"
+      SERVER_LOGIN_RETRY: "1"
+      QUERY_WAIT_TIMEOUT: "30"
+      ADMIN_USERS: burrow
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,application_name
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  # S3-compatible file and backup storage for this one machine. MinIO no longer publishes server images; this frozen
+  # build is the last maintained one (no further updates), pinned by digest. Fine for local use, not for production.
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r3@sha256:953d489a81cc4de7975f90e07202189c4325da39b0b92470b6a13c7ea99e36cd
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: burrow,burrow-backups
+    volumes: [miniodata:/bitnami/minio/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # Applies system and app migrations once, under a cluster lock, then the settings and first superuser from
+  # the environment. The replicas wait for it.
+  migrate:
+    image: ${BURROW_IMAGE:-ghcr.io/test-zeus-ai/burrowdb:latest}
+    command: ["migrate"]
+    environment:
+      <<: *burrow-env
+      BURROW_ALLOW_CREATE_DATABASE: "true"
+      BURROW_PGBOUNCER_ADMIN_URLS: postgres://burrow:${POSTGRES_PASSWORD}@pgbouncer:5432/pgbouncer?sslmode=disable
+      BURROW_SUPERUSER_EMAIL: ${BURROW_SUPERUSER_EMAIL}
+      BURROW_SUPERUSER_PASSWORD: ${BURROW_SUPERUSER_PASSWORD}
+    volumes:
+      - ./pb_migrations:/pb_migrations:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      pgbouncer: {condition: service_started}
+      minio: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    image: ${BURROW_IMAGE:-ghcr.io/test-zeus-ai/burrowdb:latest}
+    environment:
+      <<: *burrow-env
+      BURROW_ROLE: api
+      BURROW_ALLOW_CREATE_DATABASE: "false"   # only the migrate step creates databases
+      BURROW_SHUTDOWN_TIMEOUT: 25s            # finish in-flight requests and streams within stop_grace_period
+    volumes:
+      - ./pb_hooks:/pb_hooks:ro
+      - ./pb_migrations:/pb_migrations:ro
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    stop_grace_period: 30s
+    deploy:
+      replicas: ${BURROW_API_REPLICAS:-2}
+    restart: unless-stopped
+
+  worker:
+    image: ${BURROW_IMAGE:-ghcr.io/test-zeus-ai/burrowdb:latest}
+    environment:
+      <<: *burrow-env
+      BURROW_ROLE: worker
+      BURROW_ALLOW_CREATE_DATABASE: "false"   # only the migrate step creates databases
+      BURROW_SHUTDOWN_TIMEOUT: 25s            # finish in-flight requests and streams within stop_grace_period
+    volumes:
+      - ./pb_hooks:/pb_hooks:ro
+      - ./pb_migrations:/pb_migrations:ro
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  edge:
+    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    ports: ["127.0.0.1:${BURROW_PORT:-8090}:8080"]
+    volumes: [./nginx.conf:/etc/nginx/nginx.conf:ro]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  miniodata:

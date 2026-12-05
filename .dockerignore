@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/*_test.go
+scripts/pg-test
+docs
+**/.DS_Store
+**/.terraform
+**/*.tfstate*
+**/*.tfplan
+**/*.tfvars
+**/*.tfvars.json
+**/.env
+.github
+dist

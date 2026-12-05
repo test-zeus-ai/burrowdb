@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to burrowDB are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Security (deploy kit, from the v0.1 review)
+
+- burrowDB connects as an ordinary role (`LOGIN CREATEDB`, owner of its databases), never a superuser,
+  in the Compose stack, the bundled chart PostgreSQL and the Terraform modules. The chart's
+  `db-bootstrap` init container creates the role and databases with `postgres.admin.*`. A Compose or
+  kind volume created by an earlier build still has `burrow` as its superuser: recreate it
+  (`burrow down local`, then remove the `burrowdb_pgdata` volume).
+- The chart: `secrets.mode: explicit` for Argo CD, Flux and `helm template` (generates nothing),
+  `encryptionKeyExistingSecret`, `postgres.admin.existingSecret`, a checksum that no longer changes on
+  every render, `service.annotations`/`loadBalancerSourceRanges`/`externalTrafficPolicy`, pod security
+  contexts for every pod (Pod Security `restricted`), a read-only root filesystem for burrow
+  containers, topology spread, a pgbouncer PodDisruptionBudget, `BURROW_ALLOW_CREATE_DATABASE=false`
+  and `BURROW_SHUTDOWN_TIMEOUT` on API and worker pods, scheduled backups only with S3,
+  `values.schema.json`, a `helm test`, digest-pinned images, names kept within Kubernetes limits.
+- The Terraform modules: an internal load balancer by default (`public_lb`, `lb_source_ranges`), a
+  Kubernetes API allow-list (`api_allowed_cidrs`), `deletion_protection` and `force_destroy_bucket`
+  variables, a unique final snapshot id, S3 versioning and an HTTPS-only bucket policy, GCS
+  versioning, `jit=off` and `idle_in_transaction_session_timeout` on every cloud, optional Azure
+  zone-redundant HA, `pgcrypto` allow-listed on Azure, and image references with registry ports and
+  digests.
+- CI: actions pinned by commit SHA, kubeconform, `terraform fmt`, shellcheck; Dependabot; a tag-only
+  release workflow that publishes a signed multi-arch image and binaries with SBOMs.
+
+## [0.1.0] - unreleased
+
+The first version. Not released yet.
+
+### Added
+
+- **Engine**: PocketBase v0.40.5 on PostgreSQL, built on the PostgreSQL port in fondoger/pocketbase,
+  with PocketBase's test suite adapted to PostgreSQL. The changes against upstream are listed in
+  [engine/PATCHES.md](engine/PATCHES.md).
+- **Roles**: `BURROW_ROLE=all|api|worker`. `api` serves HTTP and realtime and never runs crons;
+  `worker` runs crons and answers only health and metrics.
+- **Cron leases**: every cron job (built-in, Go and `cronAdd`) fires once per tick across the cluster,
+  claimed in `_burrowCronLeases`.
+- **Realtime across replicas** over PostgreSQL `LISTEN`/`NOTIFY`, with collection and settings changes
+  reloaded on every replica.
+- **Health**: `/livez`, `/readyz` (database reachable, migrations applied, not draining) and
+  `/metrics` (Prometheus text).
+- **Migrate step**: `burrow migrate` applies migrations once under a PostgreSQL advisory lock, asks each
+  pgbouncer to `RECONNECT` after a schema change, and writes settings and the first superuser from
+  `BURROW_*` variables.
+- **Backups** on PostgreSQL through the usual Backups API: `pg_dump` archives, one backup at a time
+  across the cluster, restore by database swap.
+- **Database outages** answer 503; reads retry for up to `BURROW_READ_RETRY_BUDGET` (3 s).
+- **Deploy kit**: `burrow up local | kind | k8s | aws | gcp | azure` and `burrow down`; Docker Compose
+  stack, Helm chart, Terraform modules for AWS, GCP and Azure.
+- **CLI**: `login`, `status`, `doctor`, `collections`, `records`, `files`, `realtime watch`, `sql`,
+  `api`, `settings`, `logs`, `backup`.
+- **MCP server**: `burrow mcp` over stdio or streamable HTTP; write tools need `confirm=true`;
+  `--read-only`.
+- **Agent skills** and a Claude Code plugin: `burrow-setup`, `burrow-connect-app`,
+  `burrow-schema-and-data`, `burrow-migrate-from-pocketbase`, `burrow-operate`,
+  `burrow-hooks-at-scale`.
+- **Migration from PocketBase**: `burrow migrate-from-pocketbase` (preflight, schema, copy, indexes,
+  verify, apidiff, files) and the way back, `burrow export-to-sqlite` with `verify-sqlite`.
+
+### Known limits
+
+- The AWS, GCP and Azure Terraform modules pass `terraform validate` but have not been applied against
+  real accounts.
+- Rate limits count per replica.
+- The image is not published yet; use `burrow up ... --source .`.

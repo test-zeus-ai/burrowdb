@@ -1,0 +1,60 @@
+{{- if .Values.postgres.bundled.enabled }}
+{{- $f := include "burrowdb.fullname" . }}
+# In-cluster PostgreSQL for kind and test clusters. Use a managed PostgreSQL in production.
+# The superuser is "postgres" (password: key postgres-admin-password); the app role is created by the db-bootstrap
+# init container of the burrow pods and is not a superuser.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-postgres
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "burrowdb.selector" (dict "ctx" . "component" "postgres") | nindent 4 }}
+  ports: [{name: pg, port: 5432, targetPort: pg}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $f }}-postgres
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: {{ $f }}-postgres
+  replicas: 1
+  selector:
+    matchLabels: {{- include "burrowdb.selector" (dict "ctx" . "component" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "burrowdb.selector" (dict "ctx" . "component" "postgres") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # The alpine image's postgres user is uid 70; running as it from the start needs no root entrypoint.
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.bundled.image }}
+          args: ["-c", "jit=off", "-c", "max_connections=200", "-c", "shared_buffers=128MB", "-c", "idle_in_transaction_session_timeout=60s"]
+          ports: [{name: pg, containerPort: 5432}]
+          env:
+            - {name: POSTGRES_USER, value: {{ include "burrowdb.adminUser" . | quote }}}
+            - {name: POSTGRES_DB, value: postgres}
+            - {name: POSTGRES_INITDB_ARGS, value: "--locale=C --encoding=UTF8"}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  {{- include "burrowdb.secretRef" (dict "ctx" . "existing" .Values.postgres.admin.existingSecret "key" "postgres-admin-password") | nindent 18 }}
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", {{ include "burrowdb.adminUser" . | quote }}, "-d", "postgres"]}
+            periodSeconds: 2
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.bundled.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.postgres.bundled.storage }}}}
+{{- end }}

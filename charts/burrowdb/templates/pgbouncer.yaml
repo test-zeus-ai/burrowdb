@@ -1,0 +1,81 @@
+{{- if .Values.pgbouncer.enabled }}
+{{- $f := include "burrowdb.fullname" . }}
+# A StatefulSet so the migrate step can reach each pgbouncer by name and ask it to RECONNECT after a schema change.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-pgbouncer-headless
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "burrowdb.selector" (dict "ctx" . "component" "pgbouncer") | nindent 4 }}
+  ports: [{name: pg, port: 5432}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-pgbouncer
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "burrowdb.selector" (dict "ctx" . "component" "pgbouncer") | nindent 4 }}
+  ports: [{name: pg, port: 5432, targetPort: pg}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $f }}-pgbouncer
+  labels: {{- include "burrowdb.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pgbouncer
+spec:
+  serviceName: {{ $f }}-pgbouncer-headless
+  replicas: {{ .Values.pgbouncer.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "burrowdb.selector" (dict "ctx" . "component" "pgbouncer") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "burrowdb.selector" (dict "ctx" . "component" "pgbouncer") | nindent 8 }}
+      annotations:
+        checksum/secret: {{ include "burrowdb.secretChecksum" . }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      # The image runs as its postgres user (uid 70) and writes its config under /etc/pgbouncer at start.
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      {{- include "burrowdb.spread" (dict "ctx" . "component" "pgbouncer") | nindent 6 }}
+      containers:
+        - name: pgbouncer
+          image: {{ .Values.pgbouncer.image }}
+          ports: [{name: pg, containerPort: 5432}]
+          env:
+            - {name: DB_HOST, value: {{ include "burrowdb.postgresHost" . | quote }}}
+            - {name: DB_PORT, value: {{ .Values.postgres.port | quote }}}
+            - {name: DB_USER, value: {{ .Values.postgres.user | quote }}}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  {{- include "burrowdb.secretRef" (dict "ctx" . "existing" .Values.postgres.existingSecret "key" "postgres-password") | nindent 18 }}
+            - {name: AUTH_TYPE, value: scram-sha-256}
+            - {name: POOL_MODE, value: transaction}
+            - {name: MAX_CLIENT_CONN, value: {{ .Values.pgbouncer.maxClientConn | quote }}}
+            - {name: DEFAULT_POOL_SIZE, value: {{ .Values.pgbouncer.defaultPoolSize | quote }}}
+            - {name: RESERVE_POOL_SIZE, value: "5"}
+            - {name: MAX_DB_CONNECTIONS, value: {{ .Values.pgbouncer.maxDbConnections | quote }}}
+            - {name: MAX_PREPARED_STATEMENTS, value: "200"}
+            - {name: SERVER_LOGIN_RETRY, value: "1"}
+            - {name: QUERY_WAIT_TIMEOUT, value: "30"}
+            - {name: ADMIN_USERS, value: {{ .Values.postgres.user | quote }}}
+            - {name: IGNORE_STARTUP_PARAMETERS, value: "extra_float_digits,application_name"}
+            {{- if not .Values.postgres.bundled.enabled }}
+            - {name: SERVER_TLS_SSLMODE, value: {{ .Values.postgres.sslmode | quote }}}
+            {{- end }}
+          readinessProbe:
+            tcpSocket: {port: pg}
+            periodSeconds: 3
+          lifecycle:
+            preStop:
+              exec: {command: ["sh", "-c", "sleep 5"]}
+          resources: {{- toYaml .Values.pgbouncer.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+{{- end }}

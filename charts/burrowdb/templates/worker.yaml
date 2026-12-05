@@ -1,0 +1,1 @@
+{{ include "burrowdb.deployment" (dict "ctx" . "component" "worker") }}

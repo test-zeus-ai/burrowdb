@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs pg_dump / pg_restore inside the test Postgres container, for machines without client tools.
+# Usage: pg-tool pg_dump|pg_restore [args...]; host URLs are rewritten to the container's own port.
+tool="$1"; shift
+args=()
+for a in "$@"; do a="${a//127.0.0.1:${BURROW_TEST_PG_PORT:-55433}/127.0.0.1:5432}"; a="${a//localhost:${BURROW_TEST_PG_PORT:-55433}/127.0.0.1:5432}"; args+=("$a"); done
+# PGPASSWORD (set by the engine instead of a password in the URL) is passed through by name
+exec docker exec -i -e PGPASSWORD burrow-test-pg "$tool" "${args[@]}"

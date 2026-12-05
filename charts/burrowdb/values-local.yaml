@@ -1,0 +1,25 @@
+# kind / local clusters: PostgreSQL and MinIO inside the cluster, a generated superuser.
+api:
+  replicas: 2
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+worker:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+postgres:
+  host: ""
+  sslmode: disable
+  bundled:
+    enabled: true
+s3:
+  bucket: burrow
+  forcePathStyle: true
+  bundled:
+    enabled: true
+pgbouncer:
+  replicas: 1
+backups:
+  bucket: burrow-backups
+superuser:
+  email: admin@burrow.local
+appURL: http://127.0.0.1:8090
