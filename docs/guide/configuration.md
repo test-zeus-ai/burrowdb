@@ -32,6 +32,8 @@ the migrate step uses `describe_exec` on the direct URL.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `BURROW_ROLE` | `all` | `all`: API and crons in one process (also applies migrations and settings at start). `api`: API and realtime, never crons. `worker`: crons, and only `/livez`, `/readyz`, `/api/health`, `/metrics`. Anything else is an error. |
+| `BURROW_CRON_LEASE_TTL` | `2m` | How long a cron lease lasts without a heartbeat (a Go duration, at least `30s`). A running job renews it every third of this. A longer lease rides out longer database outages before another worker may start the job; a dead worker's jobs also wait that long. Helm: `worker.cronLeaseTTL`. |
+| `BURROW_CRON_EXCLUSIVE` | none | Cron job ids that must never overlap, separated by commas, or `*` for every job. Such a job also holds a PostgreSQL advisory lock while it runs, on its own pooled connection. Helm: `worker.cronExclusive`. See [What the lease does not promise](architecture.md#what-the-lease-does-not-promise). |
 | `BURROW_RUN_MIGRATIONS` | `true` for `all`, `false` for `api` and `worker` | Whether `burrow serve` applies migrations at start. In a cluster, leave it to `burrow migrate`. |
 | `BURROW_REALTIME_BRIDGE` | `true` | Realtime fan-out and cache reloads across replicas over `LISTEN`/`NOTIFY`. Turn off only for a single process. |
 | `BURROW_READ_RETRY_BUDGET` | `3s` | How long a record list or view read keeps retrying while the database is unavailable before answering 503. `0s` for none. Keep it under pgbouncer's `query_wait_timeout`. |

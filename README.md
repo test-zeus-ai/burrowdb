@@ -38,7 +38,7 @@ burrowDB is a fork of PocketBase by Gani Georgiev and builds on the PostgreSQL p
 [fondoger/pocketbase](https://github.com/fondoger/pocketbase). Both are MIT-licensed and both did the
 work that matters most. See [Acknowledgements](#acknowledgements).
 
-> Status: 0.1.1 (0.x, so APIs may change before 1.0). Everything below runs and is
+> Status: 0.1.2 (0.x, so APIs may change before 1.0). Everything below runs and is
 > tested locally on Docker Compose and kind. The AWS, GCP and Azure modules pass `terraform validate`
 > but have not been applied to a real cloud account yet. See the [changelog](CHANGELOG.md) and the
 > [roadmap](ROADMAP.md).
@@ -47,8 +47,8 @@ work that matters most. See [Acknowledgements](#acknowledgements).
 
 ```bash
 # the burrow CLI from https://github.com/test-zeus-ai/burrowdb/releases (macOS, Apple silicon, shown)
-curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.1/burrow_v0.1.1_darwin_arm64.tar.gz | tar -xz
-sudo mv burrow_v0.1.1_darwin_arm64/burrow /usr/local/bin/
+curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.2/burrow_v0.1.2_darwin_arm64.tar.gz | tar -xz
+sudo mv burrow_v0.1.2_darwin_arm64/burrow /usr/local/bin/
 burrow up local --replicas 3                   # Docker with Compose
 ```
 
