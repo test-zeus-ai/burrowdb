@@ -12,7 +12,7 @@ repo="$(cd "$here/../.." && pwd)"
 PG_PORT="${BURROW_TEST_PG_PORT:-55433}"
 PGB_PORT="${BURROW_TEST_PGB_PORT:-56433}"
 PG_IMAGE="${BURROW_TEST_PG_IMAGE:-postgres:17}"
-PGB_IMAGE="${BURROW_TEST_PGB_IMAGE:-edoburu/pgbouncer:v1.23.0-p1}"
+PGB_IMAGE="${BURROW_TEST_PGB_IMAGE:-edoburu/pgbouncer:v1.24.1-p1}"
 
 docker network create burrow-test-net >/dev/null 2>&1 || true
 if ! docker ps --format '{{.Names}}' | grep -qx burrow-test-pg; then

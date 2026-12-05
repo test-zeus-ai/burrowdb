@@ -10,7 +10,7 @@ COPY . .
 ARG VERSION=dev
 RUN go build -ldflags "-s -w -X github.com/test-zeus-ai/burrowdb/internal/server.Version=${VERSION}" -o /out/burrow ./cmd/burrow
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata postgresql17-client \
  && addgroup -S -g 10001 burrow && adduser -S -u 10001 -G burrow -h /home/burrow burrow \
  && mkdir -p /data /pb_hooks /pb_migrations && chown -R burrow:burrow /data /pb_hooks /pb_migrations

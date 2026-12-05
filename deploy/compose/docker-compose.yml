@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
 
   pgbouncer:
-    image: edoburu/pgbouncer:v1.23.0-p1@sha256:d5d4986bed01917813c138c95fbd0ecbc15db8383c5e19dbb75a4444a2f579a0
+    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
     environment:
       DB_HOST: postgres
       DB_USER: burrow
@@ -137,7 +137,7 @@ services:
     restart: unless-stopped
 
   edge:
-    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    image: nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
     ports: ["127.0.0.1:${BURROW_PORT:-8090}:8080"]
     volumes: [./nginx.conf:/etc/nginx/nginx.conf:ro]
     depends_on:
