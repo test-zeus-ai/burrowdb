@@ -4,7 +4,7 @@ site_description: burrowDB is PocketBase on PostgreSQL that scales horizontally.
 repo_url: https://github.com/test-zeus-ai/burrowdb
 repo_name: test-zeus-ai/burrowdb
 edit_uri: edit/main/docs/
-copyright: <a href="https://github.com/test-zeus-ai/burrowdb">burrowDB</a> by <a href="https://testzeus.com">TestZeus</a>, licensed under Apache-2.0. Built on <a href="https://pocketbase.io">PocketBase</a> (MIT).
+copyright: <a href="https://github.com/test-zeus-ai/burrowdb">burrowDB</a> by <a href="https://testzeus.com">TestZeus</a>, licensed under MIT. Built on <a href="https://pocketbase.io">PocketBase</a> (MIT).
 
 docs_dir: ../docs
 site_dir: build

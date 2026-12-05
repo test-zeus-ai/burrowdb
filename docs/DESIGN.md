@@ -167,11 +167,11 @@ burrowdb/
 ├── test/
 │   ├── e2e/                 scale-out suite (compose, kind)
 │   └── conformance/         PocketBase API golden tests on PostgreSQL 15/16/17
-├── AGENTS.md  NOTICE  ACKNOWLEDGEMENTS.md  LICENSE (Apache-2.0)
+├── AGENTS.md  NOTICE  ACKNOWLEDGEMENTS.md  LICENSE (MIT)
 └── CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  GOVERNANCE.md  ROADMAP.md  CHANGELOG.md
 ```
 
-Licensing: burrowDB's own code is Apache-2.0. `engine/` and `dbx/` stay MIT with their original
+Licensing: burrowDB's own code is MIT. `engine/` and `dbx/` stay MIT with their original
 copyright notices; `NOTICE` and `ACKNOWLEDGEMENTS.md` credit PocketBase, dbx and fondoger.
 
 ---
