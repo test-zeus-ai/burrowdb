@@ -10,7 +10,7 @@ described, or is a detail the guide covers.
 
 **Engine**
 
-- The engine is PocketBase **v0.40.5** (not v0.40.6), with dbx v1.12.0. The patch list is
+- The engine is PocketBase **v0.40.6** (built on v0.40.5, upgraded to v0.40.6 after 0.1.0), with dbx v1.12.0. The patch list is
   [engine/PATCHES.md](../engine/PATCHES.md); there is no `make engine-upgrade`, the upgrade path is
   `scripts/upgrade-engine.sh`.
 - **Not built:** P12 shared rate limiter (limits are per replica), P14 cloud storage drivers (GCS and

@@ -8,6 +8,10 @@ All notable changes to burrowDB are listed here. The format follows
 
 ### Changed
 
+- The engine is now PocketBase v0.40.6 (from v0.40.5): extra bucket path escape checks in the local
+  filesystem, a cap on thumbnail source size (`PB_THUMBS_MAX_SOURCE_PIXELS`, default 262,144,000 pixels)
+  to reduce the risk of running out of memory, newer goja and `golang.org/x` modules, and small dashboard
+  fixes. PocketBase's new `update` command is included in the engine but `burrow` does not expose it.
 - burrowDB is now licensed under the MIT License, the same as PocketBase. Version 0.1.0 was released
   under Apache-2.0.
 

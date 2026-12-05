@@ -17,7 +17,7 @@ Everything else is Gani's design, and the reason burrowDB exists is that PocketB
 PocketBase is deliberately a single-node SQLite application, and that is the right choice for most apps.
 burrowDB is not a criticism of that choice. If one PocketBase process serves your app well, keep using it.
 
-The engine in `engine/` is PocketBase v0.40.5 with the patches listed in
+The engine in `engine/` is PocketBase v0.40.6 with the patches listed in
 [engine/PATCHES.md](engine/PATCHES.md). Its license is in [engine/LICENSE.md](engine/LICENSE.md).
 
 If burrowDB is useful to you, please consider supporting PocketBase; see <https://pocketbase.io>.
@@ -31,7 +31,7 @@ driver and connection setup, the dialect and DDL changes, the SQLite function sh
 the PostgreSQL adaptation of PocketBase's test suite, and the first realtime bridge over
 `LISTEN`/`NOTIFY`.
 
-burrowDB's engine applies that port to PocketBase v0.40.5 and builds the clustering work on top of it.
+burrowDB's engine applies that port to PocketBase v0.40.6 and builds the clustering work on top of it.
 Without it, burrowDB would have taken much longer to exist.
 
 ## dbx

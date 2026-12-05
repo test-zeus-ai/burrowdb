@@ -8,7 +8,7 @@ description: "Answers to common questions: can PocketBase use PostgreSQL, scale 
 ## Can PocketBase use PostgreSQL?
 
 Stock PocketBase stores everything in SQLite and does not support PostgreSQL. burrowDB is a fork of
-PocketBase v0.40.5 that runs on PostgreSQL (tested on 17), with the same REST API, dashboard, SDKs and
+PocketBase v0.40.6 that runs on PostgreSQL (tested on 17), with the same REST API, dashboard, SDKs and
 JS hooks. Filters and API rules are translated for you; raw SQL you write yourself is PostgreSQL. See
 [burrowDB and PocketBase](compatibility.md).
 
@@ -40,7 +40,7 @@ that stock PocketBase serves. See [Migrate from PocketBase](migrate-from-pocketb
 
 ## Which documentation do I read to build my app?
 
-The [PocketBase documentation](https://pocketbase.io/docs/). burrowDB runs PocketBase v0.40.5, and
+The [PocketBase documentation](https://pocketbase.io/docs/). burrowDB runs PocketBase v0.40.6, and
 [Using the PocketBase docs](pocketbase-docs.md) lists each page and what, if anything, differs.
 
 ## How is burrowDB different from Supabase or Firebase?

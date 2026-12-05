@@ -8,7 +8,7 @@ or comment on an issue first.
 
 | Area | What |
 | --- | --- |
-| Engine | PocketBase v0.40.5 on PostgreSQL 15+ (from fondoger/pocketbase), with the upstream test suite running on PostgreSQL; filter and sort parity with SQLite; pgbouncer-safe statement mode; 503 with read retry while the database is unavailable; C-collation databases created on first start ([engine/PATCHES.md](engine/PATCHES.md)) |
+| Engine | PocketBase v0.40.6 on PostgreSQL 15+ (from fondoger/pocketbase), with the upstream test suite running on PostgreSQL; filter and sort parity with SQLite; pgbouncer-safe statement mode; 503 with read retry while the database is unavailable; C-collation databases created on first start ([engine/PATCHES.md](engine/PATCHES.md)) |
 | Cluster | Roles `all`, `api`, `worker`; cron jobs once per cluster through `_burrowCronLeases`; realtime across replicas over `LISTEN`/`NOTIFY`; collection and settings changes reloaded on every replica; `/livez`, `/readyz`, `/metrics`; graceful shutdown timeout |
 | Migrate step | `burrow migrate` under an advisory lock on the direct connection, pgbouncer `RECONNECT` after a schema change, settings and first superuser from `BURROW_*` variables |
 | Backups | The Backups API and dashboard page on PostgreSQL: `pg_dump` of both databases in the usual zip, one backup at a time across the cluster, restore by database swap |

@@ -4,7 +4,7 @@ description: "What works unchanged when you move an app from PocketBase to burro
 
 # burrowDB and PocketBase
 
-burrowDB is PocketBase v0.40.5 with PostgreSQL in place of SQLite and patches that let many replicas run
+burrowDB is PocketBase v0.40.6 with PostgreSQL in place of SQLite and patches that let many replicas run
 side by side ([engine/PATCHES.md](https://github.com/test-zeus-ai/burrowdb/blob/main/engine/PATCHES.md)
 lists every changed file). PocketBase's own test suite runs against PostgreSQL in this repository, and the
 few tests that cannot pass there are skipped with a reason, listed below.
