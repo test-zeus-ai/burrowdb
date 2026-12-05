@@ -20,6 +20,11 @@ updates:
     directory: /deploy/compose
     target-branch: dev
     schedule: {interval: weekly}
+    ignore:
+      # A new PostgreSQL major needs pg_upgrade for existing volumes, a matching pg_dump in the image and the
+      # engine suite run against it. Do it as a planned change, not a weekly bump.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: terraform
     directories: ["/deploy/terraform/aws", "/deploy/terraform/gcp", "/deploy/terraform/azure"]
     target-branch: dev
