@@ -367,7 +367,7 @@ The [roadmap](ROADMAP.md) lists what is next. The design record is [docs/DESIGN.
 
 The docs site is [test-zeus-ai.github.io/burrowdb](https://test-zeus-ai.github.io/burrowdb/).
 
-**Building your app: use the PocketBase docs.** burrowDB runs PocketBase v0.40.5, so
+**Building your app: use the PocketBase docs.** burrowDB runs PocketBase v0.40.6, so
 [pocketbase.io/docs](https://pocketbase.io/docs/) is the reference for everything you build on it.
 [Using the PocketBase docs](docs/guide/pocketbase-docs.md) lists every page and what differs, if anything.
 The ones you will use most:
