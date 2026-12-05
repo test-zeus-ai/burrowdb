@@ -1,7 +1,7 @@
 # Contributing to burrowDB
 
 Thank you for helping. burrowDB is PocketBase on PostgreSQL with many replicas, licensed under
-Apache-2.0. Contributions of every size are welcome: bug reports, docs fixes, tests, features.
+MIT. Contributions of every size are welcome: bug reports, docs fixes, tests, features.
 
 ## Before you start
 
@@ -73,9 +73,9 @@ build and test command.
 
 ## Licensing of contributions
 
-burrowDB is licensed under Apache-2.0. By sending a contribution you agree that it is licensed under
-the same terms (section 5 of the license). Changes to `engine/` and `dbx/` are contributed under their
-MIT licenses, so they can go upstream.
+burrowDB is licensed under the MIT License. By sending a contribution you agree that it is licensed
+under the same terms. Changes to `engine/` and `dbx/` are contributed under their own MIT licenses, so
+they can go upstream.
 
 We encourage signing off commits with the [Developer Certificate of Origin](https://developercertificate.org)
 (`git commit -s` adds `Signed-off-by: Your Name <you@example.com>`). It is not checked or required

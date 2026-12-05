@@ -6,6 +6,11 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- burrowDB is now licensed under the MIT License, the same as PocketBase. Version 0.1.0 was released
+  under Apache-2.0.
+
 ## [0.1.0] - 2026-12-05
 
 First public release: PocketBase v0.40.5 on PostgreSQL 15 to 17, with API replicas behind a load balancer,
