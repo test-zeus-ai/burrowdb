@@ -169,3 +169,143 @@ func TestWorkerServesOnlyHealthAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaseLossIsDetectedAndCounted(t *testing.T) {
+	db := testDB(t)
+	a := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil, WithLeaseTTL(150*time.Millisecond))
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	run, done := a.Guard("lost_job", t0)
+	if !run {
+		t.Fatal("first claim must win")
+	}
+	// Another process takes the job while this one still runs it.
+	if _, err := db.NewQuery(`UPDATE "` + LeaseTable + `" SET "holder" = 'intruder' WHERE "job" = 'lost_job'`).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for a.LostLeases() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	done()
+	if got := a.LostLeases(); got != 1 {
+		t.Fatalf("lost leases = %d, want 1 (counted once per run)", got)
+	}
+}
+
+func TestLeaseReleaseAfterTakeoverCountsALoss(t *testing.T) {
+	db := testDB(t)
+	a := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil)
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	run, done := a.Guard("short_job", t0)
+	if !run {
+		t.Fatal("first claim must win")
+	}
+	if _, err := db.NewQuery(`UPDATE "` + LeaseTable + `" SET "holder" = 'intruder' WHERE "job" = 'short_job'`).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if got := a.LostLeases(); got != 1 {
+		t.Fatalf("lost leases = %d, want 1", got)
+	}
+}
+
+func TestExclusiveJobNeverOverlapsAfterLeaseLoss(t *testing.T) {
+	db := testDB(t)
+	lockDB := func() *sql.DB { return db.DB() }
+	opts := []LeaserOption{WithExclusiveJobs([]string{"payout"}), WithLockDB(lockDB)}
+	a := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil, opts...)
+	b := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil, opts...)
+	plain := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil, WithLockDB(lockDB))
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	run, doneA := a.Guard("payout", t0)
+	if !run {
+		t.Fatal("first claim must win")
+	}
+	// a's lease expires while its job still runs (heartbeats could not reach the database).
+	expire := func() {
+		if _, err := db.NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = 0 WHERE "job" = 'payout'`).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	if run, done := b.Guard("payout", t0.Add(time.Minute)); run {
+		done()
+		t.Fatal("exclusive job started while the previous run still holds the lock")
+	}
+	expire()
+	// Without exclusive mode the lease alone cannot tell, and the job overlaps.
+	if run, done := plain.Guard("payout", t0.Add(2*time.Minute)); !run {
+		t.Fatal("non-exclusive job should win an expired lease")
+	} else {
+		done()
+	}
+	doneA()
+	run, doneB := b.Guard("payout", t0.Add(3*time.Minute))
+	if !run {
+		t.Fatal("after the first run ends, the next tick must run")
+	}
+	doneB()
+	if _, skipped, _ := b.Counts(); skipped != 1 {
+		t.Fatalf("b skipped = %d, want 1", skipped)
+	}
+}
+
+func TestExclusiveJobFailsClosedWithoutLockDB(t *testing.T) {
+	db := testDB(t)
+	l := NewLeaser(func() dbx.Builder { return db }, RoleAll, nil, WithExclusiveJobs([]string{"*"}))
+	if run, done := l.Guard("anything", time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)); run {
+		done()
+		t.Fatal("exclusive job must not run when the lock cannot be taken")
+	}
+	if _, _, failed := l.Counts(); failed != 1 {
+		t.Fatalf("failed = %d, want 1", failed)
+	}
+}
+
+func TestLeaserOptionsFromEnv(t *testing.T) {
+	cases := []struct {
+		name, ttl, exclusive string
+		wantTTL              time.Duration
+		wantExclusive        []string
+		wantAll, wantErr     bool
+	}{
+		{name: "defaults", wantTTL: DefaultLeaseTTL},
+		{name: "ttl", ttl: "5m", wantTTL: 5 * time.Minute},
+		{name: "ttl too short", ttl: "10s", wantErr: true},
+		{name: "ttl invalid", ttl: "soon", wantErr: true},
+		{name: "list", exclusive: " payout, ,report ", wantTTL: DefaultLeaseTTL, wantExclusive: []string{"payout", "report"}},
+		{name: "all", exclusive: "*", wantTTL: DefaultLeaseTTL, wantAll: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("BURROW_CRON_LEASE_TTL", c.ttl)
+			t.Setenv("BURROW_CRON_EXCLUSIVE", c.exclusive)
+			opts, err := LeaserOptionsFromEnv()
+			if c.wantErr {
+				if err == nil {
+					t.Fatal("want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := NewLeaser(func() dbx.Builder { return nil }, RoleAll, nil, opts...)
+			if l.ttl != c.wantTTL {
+				t.Fatalf("ttl = %v, want %v", l.ttl, c.wantTTL)
+			}
+			if l.exclusiveAll != c.wantAll {
+				t.Fatalf("exclusiveAll = %v, want %v", l.exclusiveAll, c.wantAll)
+			}
+			for _, j := range c.wantExclusive {
+				if !l.isExclusive(j) {
+					t.Fatalf("%q should be exclusive", j)
+				}
+			}
+			if !c.wantAll && l.isExclusive("other") {
+				t.Fatal("unlisted job must not be exclusive")
+			}
+		})
+	}
+}

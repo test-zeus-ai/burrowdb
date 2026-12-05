@@ -21,8 +21,8 @@ Download the `burrow` binary for your platform from the
 with Apple silicon, for example:
 
 ```bash
-curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.1/burrow_v0.1.1_darwin_arm64.tar.gz | tar -xz
-sudo mv burrow_v0.1.1_darwin_arm64/burrow /usr/local/bin/
+curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.2/burrow_v0.1.2_darwin_arm64.tar.gz | tar -xz
+sudo mv burrow_v0.1.2_darwin_arm64/burrow /usr/local/bin/
 burrow --version
 ```
 

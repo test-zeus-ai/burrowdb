@@ -26,6 +26,12 @@ API replicas (`BURROW_ROLE=api`) never run cron jobs. A cron tick is claimed thr
 process is skipped too. The lease lasts 2 minutes and is renewed while the job runs, so a worker that
 dies mid-job frees the job for the next tick on another process.
 
+A worker that cannot renew its lease for 2 minutes keeps running its job while another worker may
+start the next tick. For jobs that must never overlap, such as payouts or a report that must be
+written once, list them in `BURROW_CRON_EXCLUSIVE` (for example `BURROW_CRON_EXCLUSIVE=payouts,nightly-report`):
+each run then also holds a PostgreSQL advisory lock. See
+[What the lease does not promise](architecture.md#what-the-lease-does-not-promise).
+
 ## Rules
 
 **No shared state in memory.** A JS variable or `$app.store()` lives in one process. Keep anything other

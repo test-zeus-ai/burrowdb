@@ -29,41 +29,67 @@ var processLocalJobs = map[string]bool{
 	"__pbRateLimitersCleanup__": true,
 }
 
-// Leaser makes each cron job fire once per tick across all replicas.
+// Leaser makes each cron job fire at most once per tick across all replicas.
 //
 // A replica claims a job's slot (the minute the tick is for) with one INSERT ... ON CONFLICT DO
 // UPDATE that only succeeds when the stored slot is older and no other replica holds the job. The
-// claim is a row, not a session lock, so it works through a transaction pooler and survives a
-// failover. Times are unix milliseconds.
+// claim is a row, not a session lock, so it works through a transaction pooler. Times are unix
+// milliseconds.
+//
+// A lease can be lost while its job still runs (heartbeats fail for longer than the TTL, or the row
+// is taken over). The loss is logged and counted; jobs marked exclusive also hold an advisory lock,
+// so the next run cannot start until the previous one ends or its database connection dies.
 type Leaser struct {
 	db     func() dbx.Builder
+	lockDB func() *sql.DB
 	holder string
 	ttl    time.Duration
 	role   Role
 	log    *slog.Logger
 
-	ran, skipped, failed atomic.Int64
-	mu                   sync.Mutex
-	running              map[string]bool
+	exclusive    map[string]bool
+	exclusiveAll bool
+
+	ran, skipped, failed, lost atomic.Int64
+	mu                         sync.Mutex
+	running                    map[string]bool
+}
+
+// leaseRun is one run of a job that won its lease.
+type leaseRun struct {
+	job  string
+	lock *jobLock
+	lost atomic.Bool
 }
 
 // NewLeaser builds a leaser for this process.
-func NewLeaser(db func() dbx.Builder, role Role, log *slog.Logger) *Leaser {
+func NewLeaser(db func() dbx.Builder, role Role, log *slog.Logger, opts ...LeaserOption) *Leaser {
 	host, _ := os.Hostname()
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Leaser{
-		db:      db,
-		holder:  host + "-" + hex.EncodeToString(b),
-		ttl:     DefaultLeaseTTL,
-		role:    role,
-		log:     log,
-		running: map[string]bool{},
+	l := &Leaser{
+		db:        db,
+		holder:    host + "-" + hex.EncodeToString(b),
+		ttl:       DefaultLeaseTTL,
+		role:      role,
+		log:       log,
+		exclusive: map[string]bool{},
+		running:   map[string]bool{},
 	}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
 }
+
+// TTL is how long a claim lasts without a heartbeat.
+func (l *Leaser) TTL() time.Duration { return l.ttl }
+
+// LostLeases counts runs that lost their lease while the job was still running.
+func (l *Leaser) LostLeases() int64 { return l.lost.Load() }
 
 // Holder is this process's lease identity.
 func (l *Leaser) Holder() string { return l.holder }
@@ -129,15 +155,55 @@ func (l *Leaser) Guard(jobID string, tick time.Time) (bool, func()) {
 		l.skipped.Add(1)
 		return false, nil
 	}
+	run := &leaseRun{job: jobID}
+	if l.isExclusive(jobID) {
+		lock, got, err := l.acquireLock(jobID)
+		if err != nil || !got {
+			l.release(jobID)
+			unmark()
+			if err != nil {
+				l.failed.Add(1)
+				l.log.Warn("cron lock failed, skipping tick", "job", jobID, "error", err)
+			} else {
+				l.skipped.Add(1)
+				l.log.Warn("exclusive cron job still running elsewhere, skipping tick", "job", jobID)
+			}
+			return false, nil
+		}
+		run.lock = lock
+	}
 	l.ran.Add(1)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	go l.heartbeat(ctx, jobID)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		l.heartbeat(ctx, run)
+	}()
 	return true, func() {
 		cancel()
-		l.release(jobID)
+		<-stopped
+		if !l.release(jobID) {
+			l.markLost(run, "another process held the lease when the job finished")
+		}
+		if run.lock != nil {
+			run.lock.close()
+		}
 		unmark()
 	}
+}
+
+// markLost records, once per run, that the job kept running without its lease.
+func (l *Leaser) markLost(run *leaseRun, reason string) {
+	if !run.lost.CompareAndSwap(false, true) {
+		return
+	}
+	l.lost.Add(1)
+	msg := "cron lease lost while the job was running; another process may run the job at the same time"
+	if run.lock != nil {
+		msg = "cron lease lost while the job was running; its advisory lock still keeps other runs out"
+	}
+	l.log.Error(msg, "job", run.job, "holder", l.holder, "reason", reason)
 }
 
 // dbNowMillis is the database server's clock in Unix milliseconds. Lease times are compared on one clock (the
@@ -165,32 +231,60 @@ func (l *Leaser) claim(jobID string, tick time.Time) (bool, error) {
 	return holder == l.holder, nil
 }
 
-// heartbeat extends the lease while the job runs. There is no fencing: a holder whose heartbeats keep failing for
-// longer than the TTL keeps running its job while another replica may claim the next slot. Jobs that must never
-// overlap need their own guard (for example an advisory lock inside the job).
-func (l *Leaser) heartbeat(ctx context.Context, jobID string) {
-	t := time.NewTicker(l.ttl / 3)
+// heartbeat extends the lease while the job runs, and keeps an exclusive job's lock transaction alive. A cron job
+// cannot be cancelled, so a lost lease is reported, not enforced: the job runs to the end.
+func (l *Leaser) heartbeat(ctx context.Context, run *leaseRun) {
+	every := l.ttl / 3
+	if run.lock != nil && every > lockPingInterval {
+		every = lockPingInterval
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
+	renewed := time.Now()
+	takenOver := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = ` + dbNowMillis + ` + {:ttl} WHERE "job" = {:job} AND "holder" = {:holder}`).
-				Bind(dbx.Params{"ttl": l.ttl.Milliseconds(), "job": jobID, "holder": l.holder}).Execute()
-			if err != nil {
-				l.log.Warn("cron lease heartbeat failed", "job", jobID, "error", err)
+		}
+		if run.lock != nil {
+			if err := run.lock.ping(); err != nil {
+				l.log.Warn("cron lock connection failed", "job", run.job, "error", err)
 			}
 		}
+		if takenOver {
+			continue
+		}
+		// After failed renewals, keep trying: while the row is still ours, renewing it keeps other workers out.
+		res, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = ` + dbNowMillis + ` + {:ttl} WHERE "job" = {:job} AND "holder" = {:holder}`).
+			Bind(dbx.Params{"ttl": l.ttl.Milliseconds(), "job": run.job, "holder": l.holder}).Execute()
+		if err != nil {
+			l.log.Warn("cron lease heartbeat failed", "job", run.job, "error", err)
+			if time.Since(renewed) > l.ttl {
+				l.markLost(run, "heartbeats failed for longer than the lease TTL")
+			}
+			continue
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			takenOver = true
+			l.markLost(run, "another process took the lease")
+			continue
+		}
+		renewed = time.Now()
 	}
 }
 
-func (l *Leaser) release(jobID string) {
-	_, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = 0 WHERE "job" = {:job} AND "holder" = {:holder}`).
+// release frees the lease for the next tick. It reports whether this process still held it; an error counts as held.
+func (l *Leaser) release(jobID string) bool {
+	res, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = 0 WHERE "job" = {:job} AND "holder" = {:holder}`).
 		Bind(dbx.Params{"job": jobID, "holder": l.holder}).Execute()
 	if err != nil {
 		l.log.Warn("cron lease release failed", "job", jobID, "error", err)
+		return true
 	}
+	n, err := res.RowsAffected()
+	return err != nil || n > 0
 }
 
 // InstallLeases puts the leaser in front of the app's scheduler. Call it from OnBootstrap after Next.

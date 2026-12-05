@@ -181,7 +181,8 @@ disk also warns when it finds other replicas on the same database.
 | --- | --- |
 | `burrow_info{role,version}` | Always 1 |
 | `burrow_ready` | 1 when `/readyz` would answer 200 |
-| `burrow_cron_ticks_total{outcome="ran\|skipped\|error"}` | Cron ticks this process ran, skipped (another process held the lease) or failed |
+| `burrow_cron_ticks_total{outcome="ran\|skipped\|error"}` | Cron ticks this process ran, skipped (another process held the lease or the exclusive lock) or failed |
+| `burrow_cron_lease_lost_total` | Runs that lost their lease while the job was still running. Alert on any increase: the job may have overlapped with another run |
 | `burrow_realtime_clients` | Realtime (SSE) clients connected to this replica |
 | `burrow_db_connections{state="open\|in_use\|idle"}` | The replica's database pool |
 | `burrow_db_wait_total`, `burrow_db_wait_seconds_total` | Waits for a free pool connection |
