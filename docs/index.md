@@ -19,7 +19,7 @@ you need, crons that run once per cluster, realtime across replicas, backups wit
 command to bring it all up on your laptop, on Kubernetes, or on AWS, GCP and Azure.
 
 It comes with `burrow`, a JSON-first CLI, and an MCP server so coding agents can work with your data.
-burrowDB is open source (Apache-2.0) and made by [TestZeus](https://testzeus.com).
+burrowDB is open source (MIT) and made by [TestZeus](https://testzeus.com).
 
 <div class="grid cards" markdown>
 

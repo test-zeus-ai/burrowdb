@@ -9,7 +9,7 @@
   },
   "homepage": "https://github.com/test-zeus-ai/burrowdb/blob/main/docs/guide/coding-agents.md",
   "repository": "https://github.com/test-zeus-ai/burrowdb",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "keywords": ["pocketbase", "postgresql", "backend", "database", "kubernetes", "mcp"],
   "mcpServers": {
     "burrowdb": {
