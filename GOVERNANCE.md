@@ -1,6 +1,6 @@
 # Governance
 
-burrowDB is an open-source project under the [Apache License 2.0](LICENSE), started and maintained by
+burrowDB is an open-source project under the [MIT License](LICENSE), started and maintained by
 TestZeus. This document says who decides what, and how to become one of them. It is deliberately small
 and will grow with the project.
 

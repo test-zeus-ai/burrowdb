@@ -11,7 +11,7 @@ realtime across all of them, and one command to run it on your laptop, Kubernete
 [![Release](https://img.shields.io/github/v/release/test-zeus-ai/burrowdb?sort=semver)](https://github.com/test-zeus-ai/burrowdb/releases)
 [![GitHub stars](https://img.shields.io/github/stars/test-zeus-ai/burrowdb?style=flat)](https://github.com/test-zeus-ai/burrowdb/stargazers)
 [![CI](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml/badge.svg)](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![TestZeus](https://img.shields.io/badge/by-TestZeus-1d4ed8.svg)](https://testzeus.com)
 [![Built on PocketBase](https://img.shields.io/badge/built%20on-PocketBase-b8dbe4.svg)](https://pocketbase.io)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791.svg)](docs/guide/configuration.md)
@@ -422,8 +422,8 @@ the open-source browser and device farm for Kubernetes.
 
 ## License
 
-burrowDB is licensed under the [Apache License 2.0](LICENSE). The PocketBase fork in `engine/` and the
-dbx fork in `dbx/` keep their MIT licenses ([engine/LICENSE.md](engine/LICENSE.md),
+burrowDB is licensed under the [MIT License](LICENSE), like PocketBase. The PocketBase fork in `engine/`
+and the dbx fork in `dbx/` keep their own MIT licenses and copyright notices ([engine/LICENSE.md](engine/LICENSE.md),
 [dbx/LICENSE](dbx/LICENSE)).
 
 Copyright 2026 TestZeus. The bDB tile and wordmark are set in Manrope (SIL Open Font License, [docs/assets/fonts/OFL-Manrope.txt](docs/assets/fonts/OFL-Manrope.txt)).

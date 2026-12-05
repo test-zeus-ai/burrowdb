@@ -48,7 +48,7 @@ The [PocketBase documentation](https://pocketbase.io/docs/). burrowDB runs Pocke
 burrowDB is PocketBase: one Go binary with a built-in dashboard, auth, file storage, realtime and
 JavaScript hooks, and a small, simple API. Supabase is a set of services around PostgreSQL; Firebase is
 a hosted service. burrowDB is for teams that want PocketBase's simplicity and need PostgreSQL, replicas
-and their own infrastructure. It is open source (Apache-2.0) and you run it yourself.
+and their own infrastructure. It is open source (MIT) and you run it yourself.
 
 ## Should I use burrowDB or plain PocketBase?
 
@@ -68,5 +68,5 @@ applied to a real account yet. See the [roadmap](https://github.com/test-zeus-ai
 
 ## Who makes it, and what does it cost?
 
-burrowDB is made by [TestZeus](https://testzeus.com) and is free and open source under Apache-2.0. It
-builds on PocketBase by Gani Georgiev and the PostgreSQL port by fondoger, both MIT.
+burrowDB is made by [TestZeus](https://testzeus.com) and is free and open source under the MIT License,
+like PocketBase by Gani Georgiev and the PostgreSQL port by fondoger that it builds on.
