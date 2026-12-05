@@ -234,3 +234,32 @@ func TestImageForVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBackupName(t *testing.T) {
+	got := defaultBackupName(time.Date(2026, 12, 5, 4, 5, 0, 0, time.FixedZone("x", 3600)))
+	if got != "pb_backup_20261205030500.zip" {
+		t.Fatalf("defaultBackupName = %q", got)
+	}
+}
+
+func TestRecordColumns(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                  "id,created,updated",
+		"id, title,slug":    "id,title,slug",
+		"*,expand.author.x": "id,created,updated",
+	} {
+		if got := strings.Join(recordColumns(in), ","); got != want {
+			t.Errorf("recordColumns(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPresentColumnsDropsMissing(t *testing.T) {
+	items := []map[string]any{{"id": "a", "title": "x"}, {"id": "b", "title": nil}}
+	if got := strings.Join(presentColumns(items, []string{"id", "created", "title"}), ","); got != "id,title" {
+		t.Fatalf("presentColumns = %q", got)
+	}
+	if got := len(presentColumns(nil, []string{"id", "created"})); got != 2 {
+		t.Fatalf("no rows should keep every header, got %d", got)
+	}
+}

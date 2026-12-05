@@ -168,10 +168,12 @@ func newBackupCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use: "create [NAME]", Short: "Create a backup now (NAME must end in .zip)", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
+			// The API answers 204 with no body, so name the backup here to be able to report it.
+			name := defaultBackupName(time.Now())
 			if len(args) == 1 {
-				body["name"] = args[0]
+				name = args[0]
 			}
+			body := map[string]any{"name": name}
 			c := clientFromFlags()
 			c.HTTP.Timeout = 30 * time.Minute
 			if err := c.Do(ctx(), http.MethodPost, "/api/backups", nil, body, nil); err != nil {
@@ -439,4 +441,9 @@ func copyStorage(args []string) error {
 		return fmt.Errorf("copy files: %w", err)
 	}
 	return emit(map[string]any{"from": from, "to": to, "filesCopied": files, "bytesCopied": bytes})
+}
+
+// defaultBackupName follows PocketBase's own pattern for backups it names itself.
+func defaultBackupName(t time.Time) string {
+	return "pb_backup_" + t.UTC().Format("20060102150405") + ".zip"
 }

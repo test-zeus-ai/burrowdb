@@ -279,10 +279,10 @@ func upLocal(f *upFlags) error {
 		env["BURROW_IMAGE"] = image
 	}
 	os.Setenv("BURROW_IMAGE", env["BURROW_IMAGE"])
-	// --renew-anon-volumes: /data in the burrow containers is scratch space; a recreated container must not
-	// inherit an old one (with another owner) from a previous image.
-	// The default pull policy fetches only missing images, so a local --source build is used as is.
-	if err := run(dir, "docker", "compose", "-p", "burrowdb", "up", "-d", "--wait", "--renew-anon-volumes", "--scale", "api="+fmt.Sprint(f.replicas)); err != nil {
+	// No --renew-anon-volumes: it recreates every container (PostgreSQL included) on each run, so scaling with
+	// `burrow up local --replicas N` would restart the database. The image declares no volumes, so there is nothing
+	// stale to renew. The default pull policy fetches only missing images, so a local --source build is used as is.
+	if err := run(dir, "docker", "compose", "-p", "burrowdb", "up", "-d", "--wait", "--scale", "api="+fmt.Sprint(f.replicas)); err != nil {
 		return err
 	}
 	base := "http://127.0.0.1:" + env["BURROW_PORT"]

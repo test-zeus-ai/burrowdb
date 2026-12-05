@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/test-zeus-ai/burrowdb/internal/client"
@@ -225,16 +226,41 @@ func emit(v any, columns ...string) error {
 	} else if json.Unmarshal(raw, &items) != nil {
 		return printJSON(os.Stdout, v)
 	}
-	fmt.Println(strings.Join(columns, "\t"))
+	columns = presentColumns(items, columns)
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, strings.Join(columns, "\t"))
 	for _, it := range items {
 		row := make([]string, len(columns))
 		for i, c := range columns {
-			row[i] = fmt.Sprint(it[c])
+			if it[c] != nil {
+				row[i] = fmt.Sprint(it[c])
+			}
 			if len(row[i]) > 60 {
 				row[i] = row[i][:57] + "..."
 			}
 		}
-		fmt.Println(strings.Join(row, "\t"))
+		fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
-	return nil
+	return tw.Flush()
+}
+
+// presentColumns drops the columns that no row has (a collection without the created/updated fields, say),
+// so the table does not fill up with empty cells. With no rows, every column stays as a header.
+func presentColumns(items []map[string]any, columns []string) []string {
+	if len(items) == 0 {
+		return columns
+	}
+	out := make([]string, 0, len(columns))
+	for _, c := range columns {
+		for _, it := range items {
+			if _, ok := it[c]; ok {
+				out = append(out, c)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return columns
+	}
+	return out
 }

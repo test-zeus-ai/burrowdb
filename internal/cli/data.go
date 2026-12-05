@@ -189,7 +189,7 @@ func newRecordsCmd() *cobra.Command {
 				if err := clientFromFlags().Do(ctx(), http.MethodGet, recordsPath(args[0]), q, nil, &out); err != nil {
 					return err
 				}
-				return emitRaw(out, "id", "created", "updated")
+				return emitRaw(out, recordColumns(fields)...)
 			}
 			if perPage < 1 || perPage > 1000 {
 				return usageError{"--per-page must be between 1 and 1000"}
@@ -209,7 +209,7 @@ func newRecordsCmd() *cobra.Command {
 					break
 				}
 			}
-			return emit(map[string]any{"items": items, "totalItems": len(items)}, "id", "created", "updated")
+			return emit(map[string]any{"items": items, "totalItems": len(items)}, recordColumns(fields)...)
 		},
 	}
 	list.Flags().StringVar(&filter, "filter", "", "filter, e.g. 'status = \"open\" && created > @todayStart'")
@@ -573,4 +573,18 @@ func emitRaw(raw json.RawMessage, columns ...string) error {
 		return nil
 	}
 	return emit(v, columns...)
+}
+
+// recordColumns are the table columns of a record list: the --fields asked for, or id and the timestamps.
+func recordColumns(fields string) []string {
+	var cols []string
+	for _, f := range strings.Split(fields, ",") {
+		if f = strings.TrimSpace(f); f != "" && !strings.ContainsAny(f, ".:*") {
+			cols = append(cols, f)
+		}
+	}
+	if len(cols) == 0 {
+		return []string{"id", "created", "updated"}
+	}
+	return cols
 }

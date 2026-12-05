@@ -14,6 +14,7 @@ x-burrow-env: &burrow-env
   BURROW_DATA_DB: burrow_data
   BURROW_AUX_DB: burrow_aux
   BURROW_ENCRYPTION_KEY: ${BURROW_ENCRYPTION_KEY}
+  BURROW_APP_NAME: ${BURROW_APP_NAME:-burrowDB}
   BURROW_APP_URL: http://127.0.0.1:${BURROW_PORT:-8090}
   BURROW_S3_ENDPOINT: http://minio:9000
   BURROW_S3_BUCKET: burrow
