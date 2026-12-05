@@ -186,7 +186,7 @@ burrow down local
 | --- | --- |
 | `--dir` | Where the stack files go (default `~/.burrow/stacks/TARGET`, or `TARGET-STACK` with `--stack`) |
 | `--source` | Build the image from this checkout instead of pulling (not for clouds: push an image and pass `--image`) |
-| `--image` | Image to run (default `ghcr.io/test-zeus-ai/burrowdb:latest`, not published yet). A digest (`repo@sha256:...`) works |
+| `--image` | Image to run (default `ghcr.io/test-zeus-ai/burrowdb` at the CLI's version, `latest` for dev builds). A digest (`repo@sha256:...`) works |
 | `--replicas` | API replicas (default 2; clouds keep the module default of 3 unless you pass it) |
 | `--port` | local: port on 127.0.0.1 (default 8090) |
 | `--kube-context` | k8s: context to install into (required) |

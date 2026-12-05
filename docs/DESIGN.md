@@ -42,7 +42,7 @@ described, or is a detail the guide covers.
 
 **Deploy kit**
 
-- Default image `ghcr.io/test-zeus-ai/burrowdb:latest` is not published yet; `--source .` builds it.
+- Default image `ghcr.io/test-zeus-ai/burrowdb:<CLI version>` (`latest` for dev builds); `--source .` builds it from a checkout.
   `go install ...@latest` does not work (replace directives).
 - `burrow up` has no `--workers`, `--size` or `--domain` flags. No `burrow scale` or `burrow token`.
 - `burrow up k8s` never uses the current context: `--kube-context` and a `--values` file are required.

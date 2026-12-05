@@ -17,15 +17,17 @@ or comment on an issue first.
 | Agents | `burrow mcp` (stdio or streamable HTTP, `confirm=true` gate, `--read-only`), six agent skills, the Claude Code plugin |
 | Migration | `burrow migrate-from-pocketbase` (preflight, schema, copy, indexes, verify, apidiff, files) and `burrow export-to-sqlite` with `verify-sqlite` |
 
-## Before 0.1.0
+## Done in 0.1.0
+
+- The image at `ghcr.io/test-zeus-ai/burrowdb` and signed binaries for Linux, macOS and Windows.
+- CI: unit tests, the engine suite on PostgreSQL 15, 16 and 17, the cluster end-to-end suite,
+  `helm lint`, `terraform validate`.
+- A public repository with a documentation site.
+
+## Before 0.2.0
 
 - Apply the AWS, GCP and Azure modules against real accounts and fix what that finds. Today they only
   pass `terraform validate`.
-- Publish the image to `ghcr.io/test-zeus-ai/burrowdb` and release binaries, so `burrow up` works
-  without `--source`.
-- CI: unit tests, the engine suite on PostgreSQL 15, 16 and 17, the cluster end-to-end suite,
-  `helm lint`, `terraform validate`.
-- Make the repository public.
 
 ## Next
 

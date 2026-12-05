@@ -33,7 +33,7 @@ burrowDB is a fork of PocketBase by Gani Georgiev and builds on the PostgreSQL p
 [fondoger/pocketbase](https://github.com/fondoger/pocketbase). Both are MIT-licensed and both did the
 work that matters most. See [Acknowledgements](#acknowledgements).
 
-> Status: 0.1.0, not released yet (0.x, so APIs may change before 1.0). Everything below runs and is
+> Status: 0.1.0 (0.x, so APIs may change before 1.0). Everything below runs and is
 > tested locally on Docker Compose and kind. The AWS, GCP and Azure modules pass `terraform validate`
 > but have not been applied to a real cloud account yet. See the [changelog](CHANGELOG.md) and the
 > [roadmap](ROADMAP.md).
@@ -41,12 +41,13 @@ work that matters most. See [Acknowledgements](#acknowledgements).
 ## Get started
 
 ```bash
-git clone https://github.com/test-zeus-ai/burrowdb && cd burrowdb
-go build -o ~/bin/burrow ./cmd/burrow          # Go 1.27+
-burrow up local --source . --replicas 3        # Docker with Compose
+# the burrow CLI from https://github.com/test-zeus-ai/burrowdb/releases (macOS, Apple silicon, shown)
+curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.0/burrow_v0.1.0_darwin_arm64.tar.gz | tar -xz
+sudo mv burrow_v0.1.0_darwin_arm64/burrow /usr/local/bin/
+burrow up local --replicas 3                   # Docker with Compose
 ```
 
-That builds the image, starts PostgreSQL, pgbouncer, MinIO, the migrate step, three API replicas, a
+That pulls the image, starts PostgreSQL, pgbouncer, MinIO, the migrate step, three API replicas, a
 cron worker and an nginx edge, and prints the URL (`http://127.0.0.1:8090`) and where the generated
 superuser password is. Point any PocketBase SDK at it; nothing in your app changes:
 
@@ -135,16 +136,16 @@ More in [Architecture](docs/guide/architecture.md).
 
 ## Quick start, step by step
 
-You need Docker with Compose and Go 1.27 or later (to build the CLI).
+You need Docker with Compose and the `burrow` CLI from the
+[releases](https://github.com/test-zeus-ai/burrowdb/releases) (or `go build -o ~/bin/burrow ./cmd/burrow`
+from a checkout, Go 1.27 or later).
 
 ```bash
-git clone https://github.com/test-zeus-ai/burrowdb && cd burrowdb
-go build -o ~/bin/burrow ./cmd/burrow
-burrow up local --source . --replicas 3
+burrow up local --replicas 3
 ```
 
-`--source .` builds the image from your checkout. Without it, `burrow up` pulls
-`ghcr.io/test-zeus-ai/burrowdb:latest`; until the first release is published, use `--source`.
+`burrow up` pulls `ghcr.io/test-zeus-ai/burrowdb` at the CLI's own version. From a checkout,
+`--source .` builds the image from your code instead.
 
 `burrow up local` writes a Docker Compose project to `~/.burrow/stacks/local` with generated secrets,
 starts PostgreSQL, pgbouncer, MinIO, the migrate step, the API replicas, a cron worker and an nginx edge,

@@ -8,7 +8,7 @@ The [video](videos.md) shows the same steps in two minutes.
   <source src="../../assets/videos/01-burrowdb.mp4" type="video/mp4">
 </video>
 
-You need Docker with Compose and the `burrow` CLI ([Quick start](quickstart.md#1-build-the-cli)). Work in an
+You need Docker with Compose and the `burrow` CLI ([Quick start](quickstart.md#1-install-the-cli)). Work in an
 empty folder; the commands below call it `my-app`.
 
 ## 1. Start a cluster

@@ -39,7 +39,7 @@ worker and pgbouncer spread over nodes and zones when they can (`topologySpread`
 
 ```bash
 burrow up kind --source .        # builds burrowdb:local and loads it into kind
-burrow up kind                   # or pulls ghcr.io/test-zeus-ai/burrowdb (until the first release is published, use --source)
+burrow up kind                   # or pulls ghcr.io/test-zeus-ai/burrowdb at the CLI's version
 ```
 
 Needs Docker, kind, Helm and kubectl. It:

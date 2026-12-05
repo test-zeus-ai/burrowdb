@@ -7,14 +7,28 @@ replicas, a cron worker and an nginx edge, all in Docker. It takes a few minutes
 ## What you need
 
 - Docker with Compose (`docker compose version`).
-- Go 1.27 or later, to build the `burrow` binary.
+- The `burrow` CLI (below).
 
-## 1. Build the CLI
+## 1. Install the CLI
+
+Download the `burrow` binary for your platform from the
+[latest release](https://github.com/test-zeus-ai/burrowdb/releases/latest) and put it on your PATH. On macOS
+with Apple silicon, for example:
+
+```bash
+curl -fsSL https://github.com/test-zeus-ai/burrowdb/releases/download/v0.1.0/burrow_v0.1.0_darwin_arm64.tar.gz | tar -xz
+sudo mv burrow_v0.1.0_darwin_arm64/burrow /usr/local/bin/
+burrow --version
+```
+
+Archives exist for `linux` and `darwin` (`amd64`, `arm64`) and `windows_amd64` (zip). `checksums.txt` in the
+release is signed with cosign.
+
+Or build it from a checkout (Go 1.27 or later):
 
 ```bash
 git clone https://github.com/test-zeus-ai/burrowdb && cd burrowdb
 go build -o ~/bin/burrow ./cmd/burrow      # any directory on your PATH
-burrow --version
 ```
 
 `go install github.com/test-zeus-ai/burrowdb/cmd/burrow@latest` does not work: the module points the
@@ -22,14 +36,12 @@ PocketBase and dbx modules at the forks in `engine/` and `dbx/` with `replace` d
 
 ## 2. Bring up the stack
 
-From the checkout:
-
 ```bash
-burrow up local --source . --replicas 3
+burrow up local --replicas 3
 ```
 
-`--source .` builds the image `burrowdb:local` from the checkout. Without it, `burrow up` pulls
-`ghcr.io/test-zeus-ai/burrowdb:latest`; until the first release is published, use `--source`.
+`burrow up` pulls `ghcr.io/test-zeus-ai/burrowdb` at the CLI's own version. From a checkout, `--source .`
+builds the image `burrowdb:local` instead.
 
 What happens:
 

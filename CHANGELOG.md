@@ -6,6 +6,24 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-05
+
+First public release: PocketBase v0.40.5 on PostgreSQL 15 to 17, with API replicas behind a load balancer,
+realtime across replicas, cron once per cluster, S3 files and backups, and `burrow up` for a laptop,
+Kubernetes, AWS, Google Cloud and Azure.
+
+### Docs
+
+- A documentation site (GitHub Pages) with a PocketBase compatibility page, a tutorial with screenshots
+  and a subtitled walkthrough video.
+
+### Fixed (CLI)
+
+- `burrow backups create` prints the backup's name.
+- `burrow records list --fields` picks the table columns; tables align and drop columns no row has.
+- `burrow up local --replicas N` keeps PostgreSQL and the running replicas instead of recreating every
+  container.
+
 ### Security (deploy kit, from the v0.1 review)
 
 - burrowDB connects as an ordinary role (`LOGIN CREATEDB`, owner of its databases), never a superuser,
