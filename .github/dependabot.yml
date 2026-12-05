@@ -12,6 +12,12 @@ updates:
     schedule: {interval: weekly}
     groups:
       actions: {patterns: ["*"]}
+  - package-ecosystem: npm
+    directory: /engine/ui
+    target-branch: dev
+    schedule: {interval: weekly}
+    groups:
+      ui: {patterns: ["*"]}
   - package-ecosystem: docker
     directory: /
     target-branch: dev
