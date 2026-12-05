@@ -1,3 +1,8 @@
+---
+title: "Tutorial: build an app on scaled-out PocketBase"
+description: "Build a small app on burrowDB: collections, API rules, records, realtime across replicas, JS hooks and backups, with screenshots."
+---
+
 # Tutorial
 
 This tutorial builds a small app on a local burrowDB cluster: a `posts` collection, a record, the dashboard,

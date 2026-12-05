@@ -1,3 +1,8 @@
+---
+title: "The burrow CLI"
+description: "burrow, the JSON-first CLI for burrowDB: bring clusters up, scale replicas, manage records and collections, backups and an MCP server."
+---
+
 # The `burrow` CLI
 
 One binary does three jobs:

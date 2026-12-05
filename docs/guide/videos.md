@@ -1,3 +1,8 @@
+---
+title: "Videos"
+description: "Watch burrowDB in three minutes: a narrated, subtitled walkthrough of PocketBase on PostgreSQL with three replicas."
+---
+
 # Videos
 
 ## burrowDB in three minutes (2:08)

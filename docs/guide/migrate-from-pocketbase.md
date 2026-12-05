@@ -1,3 +1,8 @@
+---
+title: "Migrate from PocketBase (SQLite) to PostgreSQL"
+description: "Move an existing PocketBase app from SQLite to PostgreSQL with burrow migrate-from-pocketbase, with row counts, checksums and a way back."
+---
+
 # Migrate from PocketBase
 
 `burrow migrate-from-pocketbase` moves an existing PocketBase app from its SQLite `pb_data/data.db` to

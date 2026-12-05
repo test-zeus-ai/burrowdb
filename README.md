@@ -5,6 +5,11 @@
   </picture>
 </h1>
 
+<p><strong>PocketBase on PostgreSQL, scaled out.</strong> Same API, dashboard, SDKs and JS hooks. Many replicas,
+realtime across all of them, and one command to run it on your laptop, Kubernetes, AWS, GCP or Azure.</p>
+
+[![Release](https://img.shields.io/github/v/release/test-zeus-ai/burrowdb?sort=semver)](https://github.com/test-zeus-ai/burrowdb/releases)
+[![GitHub stars](https://img.shields.io/github/stars/test-zeus-ai/burrowdb?style=flat)](https://github.com/test-zeus-ai/burrowdb/stargazers)
 [![CI](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml/badge.svg)](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![TestZeus](https://img.shields.io/badge/by-TestZeus-1d4ed8.svg)](https://testzeus.com)
@@ -83,6 +88,21 @@ this project. Guide: https://github.com/test-zeus-ai/burrowdb/blob/main/docs/gui
    PocketBase URL at it from configuration. Show me one record read through the app.
 5. Connect yourself with `claude mcp add burrowdb -- burrow mcp` (or your agent's equivalent).
 ```
+
+## At a glance
+
+|  | PocketBase | burrowDB |
+| --- | --- | --- |
+| Database | SQLite file | PostgreSQL, managed or self-hosted |
+| API replicas | 1 | As many as you need, no sticky sessions |
+| Realtime | One process | Across every replica (`LISTEN`/`NOTIFY`) |
+| Cron jobs | In the one process | Once per cluster, on worker replicas |
+| Files | Local disk or S3 | S3-compatible storage |
+| Backups | Zip of the data folder | Zip of `pg_dump` archives; a restore covers the whole cluster |
+| Deploy | Copy one binary | `burrow up local`, `kind`, `aws`, `gcp`, `azure`, or the Helm chart |
+| For coding agents | None built in | `burrow mcp` and agent skills |
+
+Your app code does not change: the REST API, SDKs, API rules and JS hooks are PocketBase's.
 
 ## Why
 
@@ -368,8 +388,16 @@ The ones you will use most:
 - [Guides](docs/guide/index.md): quick start, tutorial, architecture, configuration, Kubernetes, clouds,
   CLI, coding agents, migrating, operations, hooks at scale.
 - [burrowDB and PocketBase](docs/guide/compatibility.md): every difference, with the reason.
+- [FAQ](docs/guide/faq.md): PostgreSQL, replicas, Kubernetes, and how it compares.
 - [AGENTS.md](AGENTS.md) for coding agents working on this repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md).
+
+## Support the project
+
+If burrowDB saves you a rewrite, [star the repository](https://github.com/test-zeus-ai/burrowdb/stargazers)
+so other PocketBase users can find it, and tell us what you are building in
+[Discussions](https://github.com/test-zeus-ai/burrowdb/discussions). Bug reports and pull requests are welcome:
+see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Acknowledgements
 

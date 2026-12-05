@@ -1,3 +1,8 @@
+---
+title: "Hooks at scale: PocketBase JS hooks on many replicas"
+description: "Write PocketBase JavaScript hooks that behave correctly when many replicas run them: idempotent side effects, crons, realtime and routes."
+---
+
 # Hooks at scale
 
 burrowDB runs PocketBase's JavaScript hooks (`pb_hooks/*.pb.js`) and migrations (`pb_migrations/*.js`)
