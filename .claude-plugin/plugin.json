@@ -1,7 +1,7 @@
 {
   "name": "burrowdb",
   "displayName": "burrowDB",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Set up and use burrowDB, PocketBase on PostgreSQL that scales horizontally: bring up a stack locally, on Kubernetes or a cloud, connect apps, manage schema and data, migrate from PocketBase, operate it, and write hooks that work with many replicas. Includes the burrowDB MCP server (burrow mcp).",
   "author": {
     "name": "TestZeus",
