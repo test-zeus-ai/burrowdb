@@ -1,3 +1,8 @@
+---
+title: "Helm chart reference"
+description: "Values reference for the burrowDB Helm chart: API and worker replicas, pgbouncer, PostgreSQL, storage, ingress and secrets."
+---
+
 # Helm chart
 
 The chart lives in [`charts/burrowdb`](https://github.com/test-zeus-ai/burrowdb/tree/main/charts/burrowdb).

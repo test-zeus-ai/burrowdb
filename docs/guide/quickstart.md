@@ -1,3 +1,8 @@
+---
+title: "Quick start: run PocketBase on PostgreSQL locally"
+description: "Bring up a multi-replica PocketBase cluster on PostgreSQL with one command: pgbouncer, MinIO, crons and an nginx edge on Docker."
+---
+
 # Quick start
 
 This guide brings up a burrowDB cluster on your laptop: PostgreSQL, pgbouncer, MinIO, three API

@@ -1,3 +1,8 @@
+---
+title: "Guides"
+description: "burrowDB guides: run PocketBase on PostgreSQL locally, on Kubernetes or in the cloud, and operate it in production."
+---
+
 # Guides
 
 Short guides, one task each. Start with the [Quick start](quickstart.md).

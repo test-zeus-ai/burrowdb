@@ -1,3 +1,8 @@
+---
+title: "PocketBase on Kubernetes"
+description: "Run PocketBase on Kubernetes with burrowDB's Helm chart: replicas, pgbouncer, crons, S3 storage, rolling restarts and autoscaling."
+---
+
 # Kubernetes
 
 burrowDB ships a self-contained Helm chart in `charts/burrowdb`. `burrow up kind` and `burrow up k8s`
