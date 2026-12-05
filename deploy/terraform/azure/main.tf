@@ -29,7 +29,7 @@ variable "name" {
 variable "image" {
   description = "Image reference: repo:tag, repo@sha256:digest or repo:tag@sha256:digest (registry ports are fine)."
   type        = string
-  default     = "ghcr.io/test-zeus-ai/burrowdb:0.1.1"
+  default     = "ghcr.io/test-zeus-ai/burrowdb:0.1.2"
   validation {
     condition     = can(regex("^[^@\\s]+?(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$", var.image))
     error_message = "image must look like registry/repo[:tag][@sha256:digest]."

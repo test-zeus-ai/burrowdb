@@ -40,6 +40,8 @@ api:
 # Cron workers: run cron jobs (each tick once across the cluster) and serve only health and metrics.
 worker:
   replicas: 1
+  cronLeaseTTL: ""            # BURROW_CRON_LEASE_TTL, e.g. 5m; empty keeps the 2m default
+  cronExclusive: ""           # BURROW_CRON_EXCLUSIVE: job ids that must never overlap (comma separated), or "*"
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}

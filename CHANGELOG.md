@@ -6,6 +6,24 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-05
+
+Cron jobs get stronger guarantees against running twice.
+
+### Added
+
+- `BURROW_CRON_EXCLUSIVE`: cron jobs listed here (or `*` for all) also hold a PostgreSQL advisory lock
+  while they run, so a run never starts while the previous one is still going, even if that run lost
+  its lease because its worker was slow, frozen or short of database connections.
+- `BURROW_CRON_LEASE_TTL`: the cron lease TTL, `2m` by default, at least `30s`.
+- A worker that loses a cron lease while the job is still running logs `cron lease lost` and counts it in
+  the new `burrow_cron_lease_lost_total` metric.
+
+### Docs
+
+- [What the lease does not promise](https://test-zeus-ai.github.io/burrowdb/guide/architecture/#what-the-lease-does-not-promise):
+  missed ticks, lost leases, exclusive jobs, and why a database failover needs a synchronous standby.
+
 ## [0.1.1] - 2026-12-05
 
 The engine moves to PocketBase v0.40.6 and burrowDB moves to the MIT License.

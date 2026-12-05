@@ -126,6 +126,15 @@
             }
           },
           "additionalProperties": false
+        },
+        "cronLeaseTTL": {
+          "type": "string",
+          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+          "description": "BURROW_CRON_LEASE_TTL, a Go duration of at least 30s; empty keeps 2m"
+        },
+        "cronExclusive": {
+          "type": "string",
+          "description": "BURROW_CRON_EXCLUSIVE: cron job ids that must never overlap, comma separated, or *"
         }
       },
       "additionalProperties": false

@@ -23,9 +23,10 @@ described, or is a detail the guide covers.
 
 **Running many replicas**
 
-- The cron lease table is `_burrowCronLeases`, with a fixed 2-minute TTL and a heartbeat every 40 s
-  (not half the period). Metrics: `burrow_cron_ticks_total{outcome="ran|skipped|error"}`, not
-  `burrow_cron_runs_total` and `burrow_cron_duplicate_total`.
+- The cron lease table is `_burrowCronLeases`, with a 2-minute TTL (`BURROW_CRON_LEASE_TTL`) and a
+  heartbeat every third of it (not half the period). Jobs in `BURROW_CRON_EXCLUSIVE` also hold a
+  transaction-scoped advisory lock. Metrics: `burrow_cron_ticks_total{outcome="ran|skipped|error"}` and
+  `burrow_cron_lease_lost_total`, not `burrow_cron_runs_total` and `burrow_cron_duplicate_total`.
 - There is a single database user (`burrow`), not separate `burrow_admin` and `burrow_app` roles.
 - Lifecycle on Kubernetes: the chart's `preStop` is `sleep 10` (`api.preStopSleepSeconds`), not a drain
   file plus 15 s; grace period 45 s; `BURROW_SHUTDOWN_TIMEOUT` keeps PocketBase's 1 s default unless set.

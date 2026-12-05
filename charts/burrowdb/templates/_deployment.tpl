@@ -51,6 +51,14 @@ spec:
             # Only the migrate step may create databases: a serving pod pointed at a wrong name fails instead.
             - {name: BURROW_ALLOW_CREATE_DATABASE, value: "false"}
             - {name: BURROW_SHUTDOWN_TIMEOUT, value: {{ .Values.api.shutdownTimeout | quote }}}
+            {{- if eq $c "worker" }}
+            {{- with .Values.worker.cronLeaseTTL }}
+            - {name: BURROW_CRON_LEASE_TTL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.worker.cronExclusive }}
+            - {name: BURROW_CRON_EXCLUSIVE, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 3
