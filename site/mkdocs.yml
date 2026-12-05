@@ -46,7 +46,8 @@ theme:
     - toc.follow
 
 extra:
-  keywords: PocketBase PostgreSQL, scalable PocketBase, PocketBase Kubernetes, PocketBase cluster, PocketBase horizontal scaling, open-source backend, Firebase alternative, Supabase alternative, MCP server database, TestZeus
+  version_label: 0.1.0
+  keywords: PocketBase PostgreSQL, PocketBase Postgres, scalable PocketBase, PocketBase Kubernetes, PocketBase cluster, PocketBase horizontal scaling, PocketBase replicas, self-hosted backend, open-source backend, Firebase alternative, Supabase alternative, MCP server database, TestZeus
   generator: false
   social:
     - icon: fontawesome/brands/github
@@ -106,6 +107,7 @@ nav:
       - Hooks at scale: guide/hooks-at-scale.md
       - burrowDB and PocketBase: guide/compatibility.md
       - Using the PocketBase docs: guide/pocketbase-docs.md
+      - FAQ: guide/faq.md
       - Migrate from PocketBase: guide/migrate-from-pocketbase.md
   - Deploy:
       - Kubernetes: guide/kubernetes.md

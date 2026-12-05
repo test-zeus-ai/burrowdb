@@ -1,3 +1,8 @@
+---
+title: "Deploy PocketBase to AWS, GCP and Azure"
+description: "burrow up aws, gcp and azure: Terraform for a Kubernetes cluster, managed PostgreSQL and object storage, then burrowDB on top."
+---
+
 # Clouds
 
 `burrow up aws`, `burrow up gcp` and `burrow up azure` create a Kubernetes cluster, a managed PostgreSQL

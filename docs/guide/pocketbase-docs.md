@@ -1,3 +1,8 @@
+---
+title: "Using the PocketBase docs with burrowDB"
+description: "Which PocketBase documentation pages apply to burrowDB as written, which need a note, and what differs on PostgreSQL."
+---
+
 # Using the PocketBase docs
 
 burrowDB runs PocketBase v0.40.5, so the [PocketBase documentation](https://pocketbase.io/docs/) is the reference

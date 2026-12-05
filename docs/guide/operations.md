@@ -1,3 +1,8 @@
+---
+title: "Operations"
+description: "Run burrowDB day to day: health checks, scaling, backups and restores with pg_dump, upgrades, schema changes and monitoring."
+---
+
 # Operations
 
 Running burrowDB day to day: health, scaling, backups, upgrades, schema changes, outages and metrics.

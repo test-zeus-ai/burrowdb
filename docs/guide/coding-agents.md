@@ -1,3 +1,8 @@
+---
+title: "Coding agents: an MCP server for PocketBase"
+description: "Let Claude Code, Cursor and other coding agents work with your burrowDB data through the built-in MCP server and agent skills."
+---
+
 # Coding agents
 
 burrowDB gives coding agents two things:
