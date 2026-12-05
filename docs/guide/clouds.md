@@ -37,7 +37,7 @@ the stack directory (`--image` and `--replicas` on the plan step are written to
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `name` | `burrowdb` | Prefix of every resource |
-| `image` | `ghcr.io/test-zeus-ai/burrowdb:0.1.0` | `repo:tag`, `repo@sha256:...` or both; registry ports are fine |
+| `image` | `ghcr.io/test-zeus-ai/burrowdb:0.1.1` | `repo:tag`, `repo@sha256:...` or both; registry ports are fine |
 | `api_replicas` | `3` | API replicas |
 | `superuser_email`, `app_url` | - | First superuser, public URL |
 | `public_lb` | `false` | `false`: the API Service gets an **internal** load balancer, reachable only inside the network. `true`: an internet-facing one (plain HTTP), which needs `lb_source_ranges` |

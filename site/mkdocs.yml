@@ -46,7 +46,7 @@ theme:
     - toc.follow
 
 extra:
-  version_label: 0.1.0
+  version_label: 0.1.1
   keywords: PocketBase PostgreSQL, PocketBase Postgres, scalable PocketBase, PocketBase Kubernetes, PocketBase cluster, PocketBase horizontal scaling, PocketBase replicas, self-hosted backend, open-source backend, Firebase alternative, Supabase alternative, MCP server database, TestZeus
   generator: false
   social:
