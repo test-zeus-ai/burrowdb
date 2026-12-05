@@ -22,3 +22,6 @@ burrow.auto.tfvars.json
 .idea/
 .vscode/
 *.swp
+
+# docs site build
+/site/build/

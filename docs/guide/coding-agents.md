@@ -4,7 +4,7 @@ burrowDB gives coding agents two things:
 
 - **`burrow mcp`**, an MCP server with tools to read and change a running burrowDB.
 - **Skills**: short instructions that teach an agent how to set up, use, migrate to and operate
-  burrowDB. They live in [`skills/`](../../skills/) and are also built into the binary.
+  burrowDB. They live in [`skills/`](https://github.com/test-zeus-ai/burrowdb/tree/main/skills) and are also built into the binary.
 
 Both work with any agent that speaks MCP or reads `SKILL.md` files: Claude Code, Codex, Cursor and others.
 
@@ -157,4 +157,4 @@ The plugin's skills are namespaced, for example `burrowdb:burrow-setup`. Its MCP
 
 ## Working on burrowDB itself
 
-Agents changing this repository should read [AGENTS.md](../../AGENTS.md).
+Agents changing this repository should read [AGENTS.md](https://github.com/test-zeus-ai/burrowdb/blob/main/AGENTS.md).

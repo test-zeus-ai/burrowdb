@@ -162,7 +162,7 @@ variables.
 ## Helm values
 
 The chart is in `charts/burrowdb`. The full list, with comments, is
-[values.yaml](../../charts/burrowdb/values.yaml). The main ones:
+[values.yaml](https://github.com/test-zeus-ai/burrowdb/blob/main/charts/burrowdb/values.yaml). The main ones:
 
 | Value | Default | Meaning |
 | --- | --- | --- |

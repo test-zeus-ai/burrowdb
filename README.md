@@ -11,6 +11,7 @@
 [![Built on PocketBase](https://img.shields.io/badge/built%20on-PocketBase-b8dbe4.svg)](https://pocketbase.io)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791.svg)](docs/guide/configuration.md)
 [![MCP](https://img.shields.io/badge/agents-MCP%20%2B%20skills-2563eb.svg)](docs/guide/coding-agents.md)
+[![Docs](https://img.shields.io/badge/docs-test--zeus--ai.github.io%2Fburrowdb-0f172a.svg)](https://test-zeus-ai.github.io/burrowdb/)
 
 burrowDB is [PocketBase](https://pocketbase.io) on vanilla PostgreSQL, scaled out, by
 [TestZeus](https://testzeus.com), the makers of [Hercules](https://github.com/test-zeus-ai/testzeus-hercules),
@@ -22,6 +23,11 @@ whole stack up on your laptop, on Kubernetes, or on AWS, GCP and Azure.
 
 It is for teams that started on PocketBase, love it, and outgrew one process on one disk: you need a
 second replica, a managed database, real backups and failover, without rewriting your app.
+
+![A JS hook sets the slug on every replica; one replica is killed and the next write still succeeds, and both realtime clients get every event](docs/assets/videos/realtime.gif)
+
+Watch [burrowDB in three minutes](https://test-zeus-ai.github.io/burrowdb/guide/videos/) (2:08, subtitled), or
+follow the same steps in the [Tutorial](https://test-zeus-ai.github.io/burrowdb/guide/tutorial/).
 
 burrowDB is a fork of PocketBase by Gani Georgiev and builds on the PostgreSQL port in
 [fondoger/pocketbase](https://github.com/fondoger/pocketbase). Both are MIT-licensed and both did the

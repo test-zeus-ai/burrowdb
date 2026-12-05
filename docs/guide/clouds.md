@@ -99,7 +99,7 @@ Creates:
   `idle_in_transaction_session_timeout=60000`. Only the cluster's nodes can reach it.
 - An S3 bucket with public access blocked, versioning (old versions kept 30 days), a policy that refuses
   plain-HTTP requests, and an IAM user with an access key limited to that bucket. The engine's S3 client
-  signs with static access keys only; IRSA is on the [roadmap](../../ROADMAP.md). The key can delete
+  signs with static access keys only; IRSA is on the [roadmap](https://github.com/test-zeus-ai/burrowdb/blob/main/ROADMAP.md). The key can delete
   objects, so versioning is what makes a deletion recoverable.
 - The Helm release: 3 API replicas, 2 pgbouncers, an internal load balancer, PostgreSQL over TLS.
 
@@ -154,7 +154,7 @@ Creates:
 > module runs the chart's bundled MinIO: one replica, one disk, holding every uploaded file *and* every
 > backup, from an image that no longer receives updates. Losing that disk loses both. Use it to try
 > burrowDB on Azure; for production, point `s3.*` at an external S3-compatible store and keep backups in
-> a different place. A native Blob driver is on the [roadmap](../../ROADMAP.md).
+> a different place. A native Blob driver is on the [roadmap](https://github.com/test-zeus-ai/burrowdb/blob/main/ROADMAP.md).
 
 The database has no deletion protection setting on Azure: guard it with a resource lock
 (`az lock create --lock-type CanNotDelete`) if you need one. Terraform's Helm provider talks to AKS with

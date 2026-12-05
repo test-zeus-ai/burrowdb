@@ -2,7 +2,7 @@
 
 burrowDB is PocketBase with its storage and process model changed so that many processes can serve
 one app. This page describes the pieces and how they work together. The reasons behind the choices are
-in [docs/DESIGN.md](../DESIGN.md).
+in [docs/DESIGN.md](https://github.com/test-zeus-ai/burrowdb/blob/main/docs/DESIGN.md).
 
 ```mermaid
 flowchart TB

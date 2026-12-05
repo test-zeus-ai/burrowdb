@@ -1,0 +1,114 @@
+site_name: burrowDB
+site_url: https://test-zeus-ai.github.io/burrowdb/
+site_description: burrowDB is PocketBase on PostgreSQL that scales horizontally. The same API, dashboard, SDKs and JS hooks, with many replicas, one-command deploys to Docker, Kubernetes, AWS, GCP and Azure, a CLI and an MCP server for coding agents. Open source by TestZeus.
+repo_url: https://github.com/test-zeus-ai/burrowdb
+repo_name: test-zeus-ai/burrowdb
+edit_uri: edit/main/docs/
+copyright: <a href="https://github.com/test-zeus-ai/burrowdb">burrowDB</a> by <a href="https://testzeus.com">TestZeus</a>, licensed under Apache-2.0. Built on <a href="https://pocketbase.io">PocketBase</a> (MIT).
+
+docs_dir: ../docs
+site_dir: build
+
+# DESIGN.md is the design record; the guides cover what users need.
+exclude_docs: |
+  DESIGN.md
+
+theme:
+  name: material
+  custom_dir: overrides
+  logo: assets/burrowdb-icon.svg
+  favicon: assets/burrowdb-icon.svg
+  font: false
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light theme
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - content.code.copy
+    - search.suggest
+    - toc.follow
+
+extra:
+  keywords: PocketBase PostgreSQL, scalable PocketBase, PocketBase Kubernetes, PocketBase cluster, PocketBase horizontal scaling, open-source backend, Firebase alternative, Supabase alternative, MCP server database, TestZeus
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/test-zeus-ai/burrowdb
+      name: burrowDB on GitHub
+    - icon: fontawesome/solid/bolt
+      link: https://testzeus.com
+      name: TestZeus
+    - icon: fontawesome/solid/database
+      link: https://pocketbase.io
+      name: PocketBase
+
+extra_css:
+  - assets/burrowdb.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - guide/index.md
+      - Quick start: guide/quickstart.md
+      - Tutorial: guide/tutorial.md
+      - Videos: guide/videos.md
+  - Guides:
+      - Architecture: guide/architecture.md
+      - Configuration: guide/configuration.md
+      - The burrow command: guide/cli.md
+      - Coding agents: guide/coding-agents.md
+      - Hooks at scale: guide/hooks-at-scale.md
+      - burrowDB and PocketBase: guide/compatibility.md
+      - Migrate from PocketBase: guide/migrate-from-pocketbase.md
+  - Deploy:
+      - Kubernetes: guide/kubernetes.md
+      - Clouds: guide/clouds.md
+      - Operations: guide/operations.md
+  - Reference:
+      - Helm chart: guide/helm-chart.md
