@@ -1,4 +1,6 @@
 version: 2
+# engine/ui (the PocketBase dashboard) has no entry on purpose: its packages and the built dashboard in
+# engine/ui/dist move together with PocketBase releases (engine/UPSTREAM_VERSION), not weekly.
 updates:
   - package-ecosystem: gomod
     directories: ["/", "/engine", "/dbx"]
@@ -12,12 +14,6 @@ updates:
     schedule: {interval: weekly}
     groups:
       actions: {patterns: ["*"]}
-  - package-ecosystem: npm
-    directory: /engine/ui
-    target-branch: dev
-    schedule: {interval: weekly}
-    groups:
-      ui: {patterns: ["*"]}
   - package-ecosystem: docker
     directory: /
     target-branch: dev
