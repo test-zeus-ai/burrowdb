@@ -126,6 +126,8 @@ services:
     environment:
       <<: *burrow-env
       BURROW_ROLE: worker
+      BURROW_CRON_LEASE_TTL: ${BURROW_CRON_LEASE_TTL:-}   # empty: 2m
+      BURROW_CRON_EXCLUSIVE: ${BURROW_CRON_EXCLUSIVE:-}   # job ids that must never overlap, or "*"
       BURROW_ALLOW_CREATE_DATABASE: "false"   # only the migrate step creates databases
       BURROW_SHUTDOWN_TIMEOUT: 25s            # finish in-flight requests and streams within stop_grace_period
     volumes:

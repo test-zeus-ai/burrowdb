@@ -49,7 +49,11 @@ func RunEngine(args []string) error {
 		Automigrate:  os.Getenv("BURROW_AUTOMIGRATE") == "true",
 	})
 
-	Install(app, role)
+	leaseOpts, err := LeaserOptionsFromEnv()
+	if err != nil {
+		return err
+	}
+	Install(app, role, leaseOpts...)
 	if migrating {
 		// The migrate step is the one process that writes settings and the first superuser from the
 		// environment; it runs once per deploy, before any replica serves.

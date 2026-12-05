@@ -72,7 +72,7 @@ retry for up to `BURROW_READ_RETRY_BUDGET` (default 3 s). Writes are never retri
 
 ## Cron jobs: once per cluster
 
-PocketBase runs its own jobs (log cleanup, scheduled backups, OTP and MFA cleanup) and yours
+Each tick of a job runs **at most once** across the cluster. PocketBase runs its own jobs (log cleanup, scheduled backups, OTP and MFA cleanup) and yours
 (`cronAdd` in JS, `app.Cron().Add` in Go) in every process. burrowDB puts a guard in front of the
 engine's scheduler:
 
@@ -80,16 +80,40 @@ engine's scheduler:
 - On `worker` and `all` processes, a due job is claimed in the table `_burrowCronLeases` with one
   `INSERT ... ON CONFLICT DO UPDATE` that succeeds only when the stored minute slot is older and no
   other process holds the job. The winner runs it; the others skip that tick.
-- A running job renews its lease every 40 seconds (a third of the 2-minute TTL), so long jobs keep it.
-  A worker that dies frees its jobs after one TTL.
+- A running job renews its lease every 40 seconds (a third of the 2-minute TTL,
+  `BURROW_CRON_LEASE_TTL`), so long jobs keep it, and the next ticks are skipped everywhere until it
+  ends. A worker that dies frees its jobs after one TTL.
 - A job still running from the previous tick on the same process is not started again.
+- If the claim fails (the database is down), the tick is skipped, not run anyway.
 - Process-local housekeeping (the rate limiter's cleanup) runs in every process.
 
-The lease is a row, not a session lock, so it works through pgbouncer and survives a database failover.
-Losing a lease mid-run does not cancel the job, so jobs should be idempotent. See
-[Hooks at scale](hooks-at-scale.md).
+The lease is a row, not a session lock, so it works through pgbouncer.
 
-`/metrics` exposes `burrow_cron_ticks_total{outcome="ran|skipped|error"}` per process.
+### What the lease does not promise
+
+- **A tick can be missed.** A tick that no worker could claim is not caught up later, and a job cut off by
+  a crash is not retried. The next tick runs as usual.
+- **A lost lease does not stop the job.** If a worker cannot renew its lease for a whole TTL (the
+  database is unreachable from it, or its connections are all busy) or another process takes the row,
+  the job keeps running, and another worker may start the next tick at the same time. The worker logs
+  `cron lease lost` and counts it in `burrow_cron_lease_lost_total`.
+- **Exclusive jobs close that gap.** List a job in `BURROW_CRON_EXCLUSIVE` (or `*` for all) and each run
+  also holds a transaction-scoped PostgreSQL advisory lock on its own connection. A worker that is
+  slow, frozen or short of connections keeps the lock, so no other run starts until it finishes or its
+  database connection dies, and a worker cut off from the database cannot write to it either. Each
+  running exclusive job uses one pooled connection, and pings it every 20 seconds to stay within
+  `idle_in_transaction_session_timeout`. Calls to other systems (webhooks, emails, payments) still need
+  an idempotency key.
+- **Failover needs a synchronous standby.** A claim committed on a primary that fails before its
+  standby receives it is lost, and another worker can claim the same tick again. RDS Multi-AZ, Cloud SQL
+  regional HA and Azure zone-redundant HA (what `burrow up aws`, `gcp` and, with `high_availability`,
+  `azure` create) replicate synchronously. With your own asynchronous replica, a failover can run a tick
+  twice.
+
+So keep jobs idempotent. See [Hooks at scale](hooks-at-scale.md).
+
+`/metrics` exposes `burrow_cron_ticks_total{outcome="ran|skipped|error"}` and
+`burrow_cron_lease_lost_total` per process.
 
 ## Realtime across replicas
 
@@ -170,7 +194,7 @@ These paths answer without authentication.
   `randomblob`, `json_valid`, the `nocase` collation); anything else SQLite-specific must be ported.
 - **Hooks run on every API replica.** In-memory state (`$app.store()`, globals) is per replica. See
   [Hooks at scale](hooks-at-scale.md).
-- **Crons run only on workers**, once per tick across the cluster.
+- **Crons run only on workers**, at most once per tick across the cluster.
 - **Files need S3-compatible storage** with more than one replica.
 - **Rate limits count per replica**: PocketBase's limiter keeps counters in memory.
 - **Backups contain `pg_dump` archives**, not SQLite files, and restore without a process restart.

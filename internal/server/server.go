@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,10 +25,17 @@ type Cluster struct {
 }
 
 // Install adds cron leases, health endpoints, metrics and the worker route filter to app.
-func Install(app *pocketbase.PocketBase, role Role) *Cluster {
+func Install(app *pocketbase.PocketBase, role Role, leaseOpts ...LeaserOption) *Cluster {
+	// Exclusive jobs hold their lock on the read pool: the write pool has a single connection.
+	lockDB := WithLockDB(func() *sql.DB {
+		if db, ok := app.ConcurrentDB().(*dbx.DB); ok {
+			return db.DB()
+		}
+		return nil
+	})
 	c := &Cluster{
 		Role:   role,
-		Leaser: NewLeaser(func() dbx.Builder { return app.NonconcurrentDB() }, role, slog.Default()),
+		Leaser: NewLeaser(func() dbx.Builder { return app.NonconcurrentDB() }, role, slog.Default(), append([]LeaserOption{lockDB}, leaseOpts...)...),
 		Health: NewHealth(app, role),
 	}
 
@@ -71,7 +79,7 @@ func Install(app *pocketbase.PocketBase, role Role) *Cluster {
 				}
 			}
 			warnClusterLayout(e.App, role)
-			e.App.Logger().Info("burrowDB replica started", "role", role, "leaseHolder", c.Leaser.Holder(), "version", Version)
+			e.App.Logger().Info("burrowDB replica started", "role", role, "leaseHolder", c.Leaser.Holder(), "cronLeaseTTL", c.Leaser.TTL().String(), "version", Version)
 			return e.Next()
 		},
 	})
@@ -94,6 +102,7 @@ func (c *Cluster) metrics(e *core.RequestEvent) error {
 	fmt.Fprintf(&b, "burrow_cron_ticks_total{outcome=\"ran\"} %d\n", ran)
 	fmt.Fprintf(&b, "burrow_cron_ticks_total{outcome=\"skipped\"} %d\n", skipped)
 	fmt.Fprintf(&b, "burrow_cron_ticks_total{outcome=\"error\"} %d\n", failed)
+	fmt.Fprintf(&b, "# TYPE burrow_cron_lease_lost_total counter\nburrow_cron_lease_lost_total %d\n", c.Leaser.LostLeases())
 	fmt.Fprintf(&b, "# TYPE burrow_realtime_clients gauge\nburrow_realtime_clients %d\n", e.App.SubscriptionsBroker().TotalClients())
 	if db, ok := e.App.ConcurrentDB().(*dbx.DB); ok {
 		s := db.DB().Stats()
