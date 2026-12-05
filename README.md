@@ -1,21 +1,81 @@
-# burrowDB
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/burrowdb-dark.svg">
+    <img src="docs/assets/burrowdb-light.svg" alt="burrowDB by TestZeus" width="480">
+  </picture>
+</h1>
 
+[![CI](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml/badge.svg)](https://github.com/test-zeus-ai/burrowdb/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Built on PocketBase](https://img.shields.io/badge/built%20on-PocketBase-b8dbe4.svg)](https://pocketbase.io)
 [![TestZeus](https://img.shields.io/badge/by-TestZeus-1d4ed8.svg)](https://testzeus.com)
+[![Built on PocketBase](https://img.shields.io/badge/built%20on-PocketBase-b8dbe4.svg)](https://pocketbase.io)
+[![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791.svg)](docs/guide/configuration.md)
+[![MCP](https://img.shields.io/badge/agents-MCP%20%2B%20skills-2563eb.svg)](docs/guide/coding-agents.md)
 
-burrowDB is [PocketBase](https://pocketbase.io) on vanilla PostgreSQL, with many API replicas behind a
-load balancer. You keep PocketBase's REST API, realtime subscriptions, admin dashboard, auth, JS hooks
-and SDKs. You get a database you can scale, back up and fail over like any other PostgreSQL, and one
-command that brings the whole stack up on your laptop, on Kubernetes, or on AWS, GCP and Azure.
+burrowDB is [PocketBase](https://pocketbase.io) on vanilla PostgreSQL, scaled out, by
+[TestZeus](https://testzeus.com), the makers of [Hercules](https://github.com/test-zeus-ai/testzeus-hercules),
+the open-source QA agent, and [Hearth](https://github.com/test-zeus-ai/testzeus-hearth), the open-source
+browser and device farm. You keep PocketBase's REST API, realtime subscriptions, admin dashboard, auth,
+JS hooks and SDKs. Underneath, the data lives in PostgreSQL, many API replicas serve it behind a load
+balancer, crons run once per cluster, and files sit in S3-compatible storage. One command brings the
+whole stack up on your laptop, on Kubernetes, or on AWS, GCP and Azure.
+
+It is for teams that started on PocketBase, love it, and outgrew one process on one disk: you need a
+second replica, a managed database, real backups and failover, without rewriting your app.
 
 burrowDB is a fork of PocketBase by Gani Georgiev and builds on the PostgreSQL port in
 [fondoger/pocketbase](https://github.com/fondoger/pocketbase). Both are MIT-licensed and both did the
 work that matters most. See [Acknowledgements](#acknowledgements).
 
-> **Status: early and private.** Version 0.1.0 is not released yet. Everything below runs and is tested
-> locally (Docker Compose and kind). The AWS, GCP and Azure Terraform modules pass `terraform validate`
-> but have **not** been applied against real cloud accounts yet. Expect rough edges and breaking changes.
+> Status: 0.1.0, not released yet (0.x, so APIs may change before 1.0). Everything below runs and is
+> tested locally on Docker Compose and kind. The AWS, GCP and Azure modules pass `terraform validate`
+> but have not been applied to a real cloud account yet. See the [changelog](CHANGELOG.md) and the
+> [roadmap](ROADMAP.md).
+
+## Get started
+
+```bash
+git clone https://github.com/test-zeus-ai/burrowdb && cd burrowdb
+go build -o ~/bin/burrow ./cmd/burrow          # Go 1.27+
+burrow up local --source . --replicas 3        # Docker with Compose
+```
+
+That builds the image, starts PostgreSQL, pgbouncer, MinIO, the migrate step, three API replicas, a
+cron worker and an nginx edge, and prints the URL (`http://127.0.0.1:8090`) and where the generated
+superuser password is. Point any PocketBase SDK at it; nothing in your app changes:
+
+```js
+import PocketBase from "pocketbase";
+
+const pb = new PocketBase("http://127.0.0.1:8090");
+await pb.collection("posts").subscribe("*", (e) => console.log(e.action, e.record)); // from any replica
+```
+
+`burrow up kind` does the same on a local Kubernetes cluster with the Helm chart, and
+`burrow up aws|gcp|azure` plans it in your cloud account.
+
+### Or let your coding agent set it up
+
+Paste this into your coding agent (Claude Code, Codex, Cursor, Copilot, Gemini CLI, ...) in your app's
+folder. It looks around first, asks a few questions, brings burrowDB up and connects your app and
+itself to it. Passwords never go through the chat.
+
+```text
+Set up burrowDB (PocketBase on PostgreSQL that scales out, https://github.com/test-zeus-ai/burrowdb) for
+this project. Guide: https://github.com/test-zeus-ai/burrowdb/blob/main/docs/guide/coding-agents.md
+
+1. Look first, don't ask yet: does this project already use PocketBase (SDK, pb_data, pb_hooks,
+   pb_migrations), are docker, kind, helm and kubectl installed, which Kubernetes contexts exist,
+   and is `burrow` installed.
+2. Build the CLI if it is missing (clone the repo, `go build -o ~/bin/burrow ./cmd/burrow`), then
+   `burrow skills install` and follow the burrow-setup skill.
+3. Ask me, one question at a time, with your best guess as the default: where to run it (local,
+   kind, an existing cluster, a cloud), and, if there is a PocketBase app, whether to migrate its data
+   (burrow-migrate-from-pocketbase skill).
+4. Bring it up, have me sign in myself (`burrow login`), run `burrow doctor`, and point the app's
+   PocketBase URL at it from configuration. Show me one record read through the app.
+5. Connect yourself with `claude mcp add burrowdb -- burrow mcp` (or your agent's equivalent).
+```
 
 ## Why
 
@@ -26,7 +86,7 @@ managed database.
 
 burrowDB keeps PocketBase and changes what is underneath:
 
-- **PostgreSQL** (15 or later) instead of SQLite. Managed or self-hosted.
+- **PostgreSQL** instead of SQLite, managed or self-hosted (tested on 17).
 - **Many API replicas.** Any replica can serve any request. No sticky sessions.
 - **Realtime across replicas.** A change made on one replica reaches subscribers on every replica,
   through PostgreSQL `LISTEN`/`NOTIFY`.
@@ -67,7 +127,7 @@ flowchart TB
 
 More in [Architecture](docs/guide/architecture.md).
 
-## Quick start
+## Quick start, step by step
 
 You need Docker with Compose and Go 1.27 or later (to build the CLI).
 
@@ -146,6 +206,25 @@ burrow up aws --apply --yes    # creates billable resources
 
 These modules pass `terraform validate` but have not been applied against real cloud accounts yet.
 Read the plan before you apply. See [Clouds](docs/guide/clouds.md).
+
+## Scaling up and down
+
+API replicas keep no state, so scaling is adding or removing pods.
+
+- **Up:** `docker compose -p burrowdb up -d --scale api=5`, Helm `--set api.replicas=5`, or
+  `api.autoscaling.enabled=true` (an HPA on CPU, 2 to 10 replicas). A new pod runs the migrate step
+  (a no-op under the lock), joins the realtime bridge, and takes traffic once `/readyz` passes.
+- **Down:** the pod leaves the Service, waits 10 seconds so the load balancer stops sending to it,
+  then finishes in-flight requests before it exits. Realtime clients reconnect to another replica
+  through the SDK. A PodDisruptionBudget keeps at least one API pod during node drains.
+- **Workers** do not need scaling: each cron tick runs once across the cluster. Two give
+  availability; a job cut off mid-run is picked up on another worker within about two minutes.
+- **The limit is PostgreSQL.** API pods share pgbouncer's pool, so adding them adds no database
+  connections; keep pgbouncer replicas x `pgbouncer.maxDbConnections` under `max_connections`. All
+  writes go to one primary; grow it vertically.
+
+The autoscaler and rebalancing of long-lived realtime connections have not been load-tested yet.
+More in [Operations](docs/guide/operations.md).
 
 ## The CLI
 
@@ -238,8 +317,8 @@ burrowDB is early. What has been run, locally, in December 2026:
 
 - `burrow up local --replicas 3` comes up in about 31 seconds. The cluster end-to-end suite then
   checks: 6 realtime subscribers on 3 replicas received every event; crons fired exactly once per
-  minute with 3 workers; killing an API replica under load: 2,419 of 2,419 requests returned 200; a
-  graceful stop: 2,175/2,175; restarting pgbouncer: 3,649/3,649; restarting PostgreSQL: 4,001/4,001;
+  minute across workers; killing an API replica under load: 2,424 of 2,424 requests returned 200; a
+  graceful stop: 1,994/1,994; restarting pgbouncer: 4,237/4,237; restarting PostgreSQL: 4,144/4,144;
   backup and restore worked on every replica.
 - `burrow up kind`: Helm install, superuser login, CRUD, file upload to in-cluster MinIO. A Helm upgrade
   to 3 API replicas and 2 pgbouncers kept the generated secrets. A rolling restart of the API and
@@ -271,10 +350,17 @@ burrowDB would not exist without:
 
 More in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md). License notices are in [NOTICE](NOTICE).
 
+## Part of TestZeus
+
+burrowDB is made by [TestZeus](https://testzeus.com), the team behind
+[Hercules](https://github.com/test-zeus-ai/testzeus-hercules), the open-source QA agent that tests web
+apps, APIs and mobile apps from plain-language cases, and [Hearth](https://github.com/test-zeus-ai/testzeus-hearth),
+the open-source browser and device farm for Kubernetes.
+
 ## License
 
 burrowDB is licensed under the [Apache License 2.0](LICENSE). The PocketBase fork in `engine/` and the
 dbx fork in `dbx/` keep their MIT licenses ([engine/LICENSE.md](engine/LICENSE.md),
 [dbx/LICENSE](dbx/LICENSE)).
 
-Copyright 2026 TestZeus.
+Copyright 2026 TestZeus. The bDB tile and wordmark are set in Manrope (SIL Open Font License, [docs/assets/fonts/OFL-Manrope.txt](docs/assets/fonts/OFL-Manrope.txt)).
