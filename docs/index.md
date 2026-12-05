@@ -66,7 +66,8 @@ pb.collection("posts").subscribe("*", (e) => console.log(e.action, e.record.id))
 Everything about collections, API rules, auth, the SDKs and hooks is in the
 [PocketBase documentation](https://pocketbase.io/docs/), and it applies to burrowDB. These docs cover
 what burrowDB adds and the few places where it behaves differently:
-[burrowDB and PocketBase](guide/compatibility.md) lists them.
+[burrowDB and PocketBase](guide/compatibility.md) lists them. [Using the PocketBase docs](guide/pocketbase-docs.md) maps every PocketBase docs page to
+what differs.
 
 ## What you get
 
