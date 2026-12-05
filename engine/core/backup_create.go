@@ -132,6 +132,11 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 			return err
 		}
 
+		// burrowDB: a backup holds every password hash and the settings; keep the local copy owner-only
+		if app.settings == nil || !app.settings.Backups.S3.Enabled {
+			_ = os.Chmod(filepath.Join(app.DataDir(), LocalBackupsDirName, file.Name), 0o600)
+		}
+
 		app.Logger().Debug(
 			"["+e.Name+"] zip archive completed",
 			slog.Float64("execTime", float64(time.Since(startTime))/float64(time.Millisecond)),
@@ -146,7 +151,7 @@ func createZip(be *BackupEvent, tempZipPath string) error {
 
 	// make sure that the special temp directory exists
 	localTempDir := filepath.Dir(tempZipPath)
-	if err := os.MkdirAll(localTempDir, os.ModePerm); err != nil {
+	if err := os.MkdirAll(localTempDir, 0o700); err != nil {
 		return fmt.Errorf(logPrefix+"failed to create temp dir: %w", err)
 	}
 
@@ -310,7 +315,8 @@ type zipWriter struct {
 }
 
 func newZipWriter(zipFilePath string) (*zipWriter, error) {
-	f, err := os.Create(zipFilePath)
+	// burrowDB: owner-only (the archive holds password hashes and the settings)
+	f, err := os.OpenFile(zipFilePath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}

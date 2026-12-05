@@ -6,6 +6,29 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+### Security (deploy kit, from the v0.1 review)
+
+- burrowDB connects as an ordinary role (`LOGIN CREATEDB`, owner of its databases), never a superuser,
+  in the Compose stack, the bundled chart PostgreSQL and the Terraform modules. The chart's
+  `db-bootstrap` init container creates the role and databases with `postgres.admin.*`. A Compose or
+  kind volume created by an earlier build still has `burrow` as its superuser: recreate it
+  (`burrow down local`, then remove the `burrowdb_pgdata` volume).
+- The chart: `secrets.mode: explicit` for Argo CD, Flux and `helm template` (generates nothing),
+  `encryptionKeyExistingSecret`, `postgres.admin.existingSecret`, a checksum that no longer changes on
+  every render, `service.annotations`/`loadBalancerSourceRanges`/`externalTrafficPolicy`, pod security
+  contexts for every pod (Pod Security `restricted`), a read-only root filesystem for burrow
+  containers, topology spread, a pgbouncer PodDisruptionBudget, `BURROW_ALLOW_CREATE_DATABASE=false`
+  and `BURROW_SHUTDOWN_TIMEOUT` on API and worker pods, scheduled backups only with S3,
+  `values.schema.json`, a `helm test`, digest-pinned images, names kept within Kubernetes limits.
+- The Terraform modules: an internal load balancer by default (`public_lb`, `lb_source_ranges`), a
+  Kubernetes API allow-list (`api_allowed_cidrs`), `deletion_protection` and `force_destroy_bucket`
+  variables, a unique final snapshot id, S3 versioning and an HTTPS-only bucket policy, GCS
+  versioning, `jit=off` and `idle_in_transaction_session_timeout` on every cloud, optional Azure
+  zone-redundant HA, `pgcrypto` allow-listed on Azure, and image references with registry ports and
+  digests.
+- CI: actions pinned by commit SHA, kubeconform, `terraform fmt`, shellcheck; Dependabot; a tag-only
+  release workflow that publishes a signed multi-arch image and binaries with SBOMs.
+
 ## [0.1.0] - unreleased
 
 The first version. Not released yet.

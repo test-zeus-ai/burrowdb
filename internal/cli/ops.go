@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -98,7 +99,11 @@ func newDoctorCmd() *cobra.Command {
 				return err
 			}
 			add("reachable", true, c.BaseURL)
-			add("ready", st["ready"] == true, fmt.Sprint(st["readyReason"]))
+			readyDetail := ""
+			if r, ok := st["readyReason"]; ok && r != nil {
+				readyDetail = fmt.Sprint(r)
+			}
+			add("ready", st["ready"] == true, readyDetail)
 			if c.Token == "" {
 				add("authenticated", false, "run `burrow login` for the settings checks")
 			} else {
@@ -137,7 +142,13 @@ func newDoctorCmd() *cobra.Command {
 					ok = false
 				}
 			}
-			return emit(map[string]any{"ok": ok, "status": st, "checks": checks})
+			if err := emit(map[string]any{"ok": ok, "status": st, "checks": checks}); err != nil {
+				return err
+			}
+			if !ok {
+				return exitError{ExitUnavailable, "the server is reachable but not ready (see the checks above)"}
+			}
+			return nil
 		},
 	}
 }
@@ -295,9 +306,9 @@ func newMigrateFromPocketBaseCmd() *cobra.Command {
 Steps (run in this order, or "all" for schema+copy+indexes+verify):
   preflight  scan the SQLite snapshot for values PostgreSQL refuses (NUL bytes, invalid UTF-8)
   schema     create the PostgreSQL schema from the source collections (indexes deferred)
-  copy       copy every table in batches with type conversion; resumable with -resume
+  copy       copy every table in batches with type conversion; re-run it to continue after an interruption
   indexes    create the deferred indexes, then ANALYZE
-  verify     row counts and canonical checksums, source vs target (-tier full for everything)
+  verify     row counts and checksums of the converted source vs the target (proves the load; -tier full for every row)
   apidiff    compare the same records through the old and the new API
   files      copy pb_data/storage to the burrowDB data directory (or use your S3 bucket as is)
   export     the way back: PostgreSQL -> a new SQLite file (see export-to-sqlite)
@@ -317,11 +328,7 @@ Flags use a single dash, e.g.:
 				args = append([]string{"all"}, args...)
 			}
 			server.ApplyEnv()
-			err := migrate.Run(args)
-			if errors.Is(err, migrate.ErrUsage) {
-				return usageError{err.Error()}
-			}
-			return err
+			return migrateErr(migrate.Run(args))
 		},
 	}
 }
@@ -332,16 +339,29 @@ func newExportToSQLiteCmd() *cobra.Command {
 		Short: "Export burrowDB back to a PocketBase SQLite file (the way back after a migration)",
 		Long: "Writes a new SQLite data.db from the PostgreSQL data database, with the schema of -template\n" +
 			"(the original PocketBase data.db, or one made by starting the target PocketBase version on an empty pb_data).\n" +
-			"Refuses when PostgreSQL holds data the template has no table or column for.",
+			"Refuses when PostgreSQL holds data the template has no table or column for.\n" +
+			"Stop writes first (scale the API to 0): PostgreSQL is read in one snapshot, so later writes are not in the file.\n" +
+			"The file is written as NEW.db.part and renamed to NEW.db only when the export succeeded.",
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
 				return cmd.Help()
 			}
 			server.ApplyEnv()
-			return migrate.Run(append([]string{"export"}, args...))
+			return migrateErr(migrate.Run(append([]string{"export"}, args...)))
 		},
 	}
+}
+
+// migrateErr maps the migration tool's usage and flag errors to usageError (exit code 2).
+func migrateErr(err error) error {
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return nil
+	case errors.Is(err, migrate.ErrUsage), errors.Is(err, migrate.ErrBadFlags):
+		return usageError{err.Error()}
+	}
+	return err
 }
 
 // copyStorage copies a PocketBase storage directory into the burrowDB data directory.
@@ -384,10 +404,12 @@ func copyStorage(args []string) error {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if st, err := os.Stat(dst); err == nil {
-			if src, _ := d.Info(); src != nil && src.Size() == st.Size() {
-				return nil // already copied (resumable)
-			}
+		src, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if st, err := os.Stat(dst); err == nil && src.Size() == st.Size() && src.ModTime().Equal(st.ModTime()) {
+			return nil // already copied by an earlier run (same size and modification time)
 		}
 		in, err := os.Open(p)
 		if err != nil {
@@ -408,6 +430,9 @@ func copyStorage(args []string) error {
 		}
 		files++
 		bytes += n
+		if err := os.Chtimes(tmp, src.ModTime(), src.ModTime()); err != nil {
+			return err
+		}
 		return os.Rename(tmp, dst)
 	})
 	if err != nil {

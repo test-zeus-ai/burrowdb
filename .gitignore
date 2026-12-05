@@ -1,0 +1,24 @@
+# build output
+/burrow
+/dist/
+*.test
+*.out
+coverage.*
+
+# local secrets and state: never commit these
+.env
+*.env.local
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.example.tfvars
+.terraform/
+burrow.auto.tfvars.json
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

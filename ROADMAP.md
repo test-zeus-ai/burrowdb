@@ -47,6 +47,10 @@ or comment on an issue first.
   read retries, 503s).
 - A migrate Job as a Helm hook as an alternative to the migrate init container.
 - Managed poolers (RDS Proxy, Cloud SQL and Azure built-in pooling) as first-class options.
+- TLS out of the box in the cloud modules (an Ingress controller and cert-manager), so a public endpoint
+  never needs the plain-HTTP load balancer.
+- Remote Terraform state created by `burrow up` (an encrypted bucket with locking) instead of local state.
+- A published Helm chart repository (OCI on GHCR), signed like the image.
 
 **Later**
 

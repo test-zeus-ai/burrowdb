@@ -13,8 +13,10 @@ hooks, with API replicas, a cron worker, pgbouncer and S3-compatible file storag
 
 - Never install into a Kubernetes context the user did not name. `burrow up k8s` requires
   `--kube-context`; do not "fix" that by using the current context.
-- `burrow up aws|gcp|azure` only plans. Applying creates billable resources: show the plan
-  summary and get the user's explicit yes before running it again with `--apply --yes`.
+- `burrow up aws|gcp|azure` only plans: it prints the account and region the credentials point at and
+  saves `burrow.tfplan`. Applying creates billable resources: show the identity, region and plan summary,
+  get the user's explicit yes, then run `--apply --yes`, which applies exactly that saved plan. Use
+  `--stack NAME` for a second environment so it gets its own state.
 - Never print or commit secrets. Generated passwords live in `~/.burrow/stacks/<target>/.env`
   (mode 0600) or in the Helm release's Secret.
 - `burrow down local --volumes` and `burrow down <cloud> --yes` delete data. Ask first.

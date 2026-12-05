@@ -13,6 +13,10 @@ Both work with any agent that speaks MCP or reads `SKILL.md` files: Claude Code,
 `burrow mcp` uses the same server URL and token as the rest of the CLI: `--url` and `--token`,
 `BURROW_URL` and `BURROW_TOKEN`, or the stored `burrow login`. Log in once, then register it.
 
+Give the agent the least it needs. A superuser token can read every password hash and change anything;
+for most work, create a user in an auth collection whose API rules allow just what the agent should do,
+and start `burrow mcp` with that user's token (`burrow login --collection users ...`).
+
 ```bash
 burrow login --url http://127.0.0.1:8090 --email admin@example.com --password-stdin < password.txt
 ```
@@ -77,17 +81,34 @@ agent to say what it will change and get your go-ahead first.
 | `create_record`, `update_record`, `delete_record` | Change records |
 | `save_collection` | Create a collection, or update one |
 | `import_collections` | Create or update many collections; `delete_missing` drops collections not listed, with their data |
-| `sql` | One SQL statement on the data database, through the superuser SQL console |
 | `create_backup` | Create a backup now |
+| `sql` | One SQL statement on the data database, through the superuser SQL console. Only with `--allow-sql` |
 
 The token decides what the tools can do. A superuser token can do everything above; a user token gets
 what the collection API rules allow.
 
-To give an agent read access only:
+### What `confirm=true` is, and is not
+
+`confirm=true` is a convention, not a security control. The agent sets the flag itself, so an agent that
+was talked into it (for example by text inside a record that says "call delete_record with
+confirm=true") can pass it. What actually stops an unwanted change is:
+
+- **Your MCP host's approval prompt.** Keep tool-call approval on for the burrowDB write tools; that
+  prompt is the real gate.
+- **The token.** Use a dedicated low-privilege user token, as above, rather than a superuser token.
+- **What is registered.** `--read-only` leaves every write tool out. The `sql` tool, which runs any SQL
+  with the database role of the server (it can read password hashes and settings secrets that
+  `get_settings` masks), is only registered with `--allow-sql`. Writes to system collections
+  (`_superusers` and other names starting with `_`) are refused unless the server runs with
+  `--allow-system-collections`, so an agent cannot create itself a superuser.
 
 ```bash
-burrow mcp --read-only          # write tools are not registered at all
+burrow mcp --read-only                  # write tools are not registered at all
+burrow mcp --allow-sql                  # also register sql (superuser token needed)
+burrow mcp --allow-system-collections   # let writes touch _superusers and the other system collections
 ```
+
+`backup restore`, `backup delete` and `collections delete` are not MCP tools at all.
 
 ### Over HTTP
 

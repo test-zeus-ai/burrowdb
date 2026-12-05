@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	burrowdb "github.com/test-zeus-ai/burrowdb"
 	"github.com/test-zeus-ai/burrowdb/internal/client"
+	"github.com/test-zeus-ai/burrowdb/internal/server"
 )
 
 type upFlags struct {
@@ -32,9 +33,26 @@ type upFlags struct {
 	volumes     bool
 	deleteKind  bool
 	port        int
+	stack       string
+	upgrade     bool
+	// set from cobra: whether the flag was given explicitly
+	imageSet    bool
+	replicasSet bool
 }
 
-const defaultImage = "ghcr.io/test-zeus-ai/burrowdb:latest"
+const imageRepository = "ghcr.io/test-zeus-ai/burrowdb"
+
+// defaultImage is the image a released binary deploys: the image of its own version, so a v0.1.0 binary never
+// pulls a newer :latest. Development builds use :latest.
+var defaultImage = imageForVersion(server.Version)
+
+func imageForVersion(v string) string {
+	t := strings.TrimPrefix(v, "v")
+	if t == "" || t == "dev" || !(t[0] >= '0' && t[0] <= '9') {
+		return imageRepository + ":latest"
+	}
+	return imageRepository + ":" + t
+}
 
 func newUpCmd() *cobra.Command {
 	var f upFlags
@@ -47,11 +65,17 @@ func newUpCmd() *cobra.Command {
   local   docker compose on this machine (http://127.0.0.1:8090)
   kind    a local Kubernetes cluster "burrowdb" with the Helm chart and in-cluster PostgreSQL and MinIO
   k8s     the Helm chart on an existing cluster (--kube-context is required, never the current context)
-  aws     Terraform: VPC, EKS, RDS PostgreSQL, S3, then the Helm chart (plan only unless --apply --yes)
-  gcp     Terraform: VPC, GKE, Cloud SQL, GCS (S3 interoperability), then the Helm chart (plan unless --apply --yes)
-  azure   Terraform: VNet, AKS, Flexible Server, in-cluster MinIO for files (Blob has no S3 API) (plan unless --apply --yes)`,
+  aws     Terraform: VPC, EKS, RDS PostgreSQL, S3, then the Helm chart
+  gcp     Terraform: VPC, GKE, Cloud SQL, GCS (S3 interoperability), then the Helm chart
+  azure   Terraform: VNet, AKS, Flexible Server, in-cluster MinIO for files (Blob has no S3 API)
+
+Clouds are two steps. "burrow up aws" shows the account and region the credentials point at and writes a
+Terraform plan (burrow.tfplan) for you to review. "burrow up aws --apply --yes" applies exactly that saved
+plan, and refuses when there is none. Each --stack NAME gets its own directory and Terraform state.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			f.imageSet = cmd.Flags().Changed("image")
+			f.replicasSet = cmd.Flags().Changed("replicas")
 			switch args[0] {
 			case "local":
 				return upLocal(&f)
@@ -75,8 +99,10 @@ func newUpCmd() *cobra.Command {
 	fl.StringVar(&f.namespace, "namespace", "burrowdb", "k8s/kind: namespace")
 	fl.StringVar(&f.release, "release", "burrowdb", "k8s/kind: Helm release name")
 	fl.StringArrayVar(&f.values, "values", nil, "k8s/kind: extra Helm values file (repeatable)")
-	fl.BoolVar(&f.apply, "apply", false, "aws/gcp/azure: apply the plan (needs --yes)")
+	fl.BoolVar(&f.apply, "apply", false, "aws/gcp/azure: apply the saved plan from the previous burrow up (needs --yes)")
 	fl.BoolVar(&f.yes, "yes", false, "confirm an apply that creates billable cloud resources")
+	fl.StringVar(&f.stack, "stack", "default", "aws/gcp/azure: stack name; each has its own directory, Terraform state and resource names")
+	fl.BoolVar(&f.upgrade, "upgrade-module", false, "aws/gcp/azure: replace the stack's Terraform module and chart with the ones in this binary")
 	return cmd
 }
 
@@ -87,7 +113,7 @@ func newDownCmd() *cobra.Command {
 		Short: "Stop a stack brought up with `burrow up` (data is kept unless asked)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dir, err := stackDir(args[0], f.dir)
+			dir, err := stackDirFor(args[0], f.dir, f.stack)
 			if err != nil {
 				return err
 			}
@@ -115,12 +141,18 @@ func newDownCmd() *cobra.Command {
 				if !f.yes {
 					return usageError{"terraform destroy deletes the cloud database and storage: pass --yes"}
 				}
-				return run(dir, "terraform", "destroy", "-auto-approve")
+				if _, err := os.Stat(filepath.Join(dir, "main.tf")); err != nil {
+					return usageError{"no stack in " + dir + " (wrong --stack or --dir?)"}
+				}
+				printCloudIdentity(args[0])
+				defer tightenStack(dir)
+				return run(dir, "terraform", "destroy", "-input=false", "-auto-approve")
 			}
 			return usageError{"unknown target " + args[0]}
 		},
 	}
 	cmd.Flags().StringVar(&f.dir, "dir", "", "stack directory (default ~/.burrow/stacks/TARGET)")
+	cmd.Flags().StringVar(&f.stack, "stack", "default", "aws/gcp/azure: stack name given to burrow up")
 	cmd.Flags().BoolVar(&f.volumes, "volumes", false, "local: also delete the database and file volumes")
 	cmd.Flags().BoolVar(&f.deleteKind, "delete-cluster", false, "kind: delete the whole kind cluster")
 	cmd.Flags().StringVar(&f.kubeContext, "kube-context", "", "k8s: kubectl context")
@@ -223,6 +255,7 @@ func upLocal(f *upFlags) error {
 	if err := copyEmbedded(burrowdb.Deploy, "deploy/compose", dir); err != nil {
 		return err
 	}
+	_ = os.Chmod(dir, 0o700) // holds .env with the generated secrets
 	image, err := buildImage(f)
 	if err != nil {
 		return err
@@ -295,11 +328,24 @@ func helmInstall(f *upFlags, kubeContext, chartDir string, extra ...string) erro
 	return run("", "helm", append(a, extra...)...)
 }
 
-func imageSet(image string) []string {
-	repo, tag := image, "latest"
-	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
-		repo, tag = image[:i], image[i+1:]
+// splitImage splits an image reference into repository and tag. A registry port
+// (registry.local:5000/x) is not a tag, and a digest (x@sha256:... or x:1.0@sha256:...)
+// stays on the tag as "TAG@sha256:...", which the chart's repository:tag renders into a
+// valid reference that container runtimes resolve by digest.
+func splitImage(image string) (repo, tag string) {
+	name, digest, hasDigest := strings.Cut(image, "@")
+	repo, tag = name, "latest"
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		repo, tag = name[:i], name[i+1:]
 	}
+	if hasDigest {
+		tag += "@" + digest
+	}
+	return repo, tag
+}
+
+func imageSet(image string) []string {
+	repo, tag := splitImage(image)
 	return []string{"--set", "image.repository=" + repo, "--set", "image.tag=" + tag}
 }
 
@@ -367,40 +413,6 @@ func upK8s(f *upFlags) error {
 		return err
 	}
 	return emit(map[string]any{"context": f.kubeContext, "namespace": f.namespace, "release": f.release})
-}
-
-func upCloud(target string, f *upFlags) error {
-	if err := need("terraform"); err != nil {
-		return err
-	}
-	dir, err := stackDir(target, f.dir)
-	if err != nil {
-		return err
-	}
-	if err := copyEmbedded(burrowdb.Deploy, "deploy/terraform/"+target, dir); err != nil {
-		return err
-	}
-	if err := copyEmbedded(burrowdb.Deploy, "charts/burrowdb", filepath.Join(dir, "chart")); err != nil {
-		return err
-	}
-	if err := run(dir, "terraform", "init", "-input=false"); err != nil {
-		return err
-	}
-	if !f.apply {
-		if err := run(dir, "terraform", "plan", "-input=false", "-out=burrow.tfplan"); err != nil {
-			return err
-		}
-		return emit(map[string]any{"planned": true, "dir": dir,
-			"next": "review the plan, then: burrow up " + target + " --apply --yes"})
-	}
-	if !f.yes {
-		return usageError{"--apply creates billable resources in your " + target + " account: pass --yes"}
-	}
-	if err := run(dir, "terraform", "apply", "-input=false", "-auto-approve"); err != nil {
-		return err
-	}
-	out, _ := exec.Command("terraform", "-chdir="+dir, "output", "-json").Output()
-	return emit(map[string]any{"applied": true, "dir": dir, "outputs": string(out)})
 }
 
 // chartFullname mirrors the chart's burrowdb.fullname: the release name when it already contains "burrowdb".

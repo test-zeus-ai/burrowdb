@@ -8,7 +8,10 @@ import (
 )
 
 // DatabaseUnavailableMessage is the public text of the 503 given when the database cannot be reached.
-const DatabaseUnavailableMessage = "The database is temporarily unavailable. Retry the request."
+//
+// burrowDB: a write cut off by the outage may have committed before the connection dropped, so the text does not tell
+// clients to retry blindly: reads and idempotent requests can be sent again, a create should be checked first.
+const DatabaseUnavailableMessage = "The database is temporarily unavailable. Reads can be retried; a write may already have been applied, so check before sending it again."
 
 type sqlStater interface{ SQLState() string }
 

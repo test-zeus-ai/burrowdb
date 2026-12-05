@@ -8,7 +8,9 @@ Please report security issues privately, through GitHub's security advisories:
 2. Choose **Report a vulnerability**.
 3. Describe the issue, the affected version or commit, and how to reproduce it.
 
-Direct link: <https://github.com/test-zeus-ai/burrowdb/security/advisories/new>
+Direct link: <https://github.com/test-zeus-ai/burrowdb/security/advisories/new> . It needs GitHub's private
+vulnerability reporting, which maintainers turn on when the repository becomes public. If the link does
+not work, open a minimal public issue that asks a maintainer for a private channel, with no details.
 
 Do not open a public issue, pull request or discussion for a vulnerability. Do not include real
 passwords, tokens, connection strings or customer data in the report.
@@ -51,3 +53,15 @@ Out of scope: vulnerabilities in PostgreSQL, pgbouncer, MinIO, Kubernetes or clo
 Known and documented, not vulnerabilities: `/metrics`, `/livez` and `/readyz` answer without
 authentication (restrict them at your ingress if that matters to you), and `burrow up local` writes its
 generated secrets to `~/.burrow/stacks/local/.env` with mode 0600.
+
+Files that hold secrets on the operator's machine: the local stack's `.env`, and for the clouds the
+stack directory `~/.burrow/stacks/<target>` (mode 0700) with `terraform.tfstate`, `burrow.tfplan` and
+`*.tfvars` (mode 0600). The Terraform state holds the database passwords, the S3 key and the cluster's
+credentials: keep it private, or move it to an encrypted remote backend (see
+[Clouds](docs/guide/clouds.md#terraform-state)). The Helm release also stores the values it was
+given, including any secrets passed as values; prefer existing Secrets (`*.existingSecret`).
+
+Database privileges: burrowDB should connect as an ordinary role with `LOGIN CREATEDB` that owns its
+databases, never as a superuser. A superuser can use the dashboard's SQL console, which is open to
+burrowDB superusers by design, to read server files or run programs on the database host. The Compose
+stack, the bundled chart PostgreSQL and the Terraform modules all set this up.

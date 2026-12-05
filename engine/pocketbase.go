@@ -58,7 +58,7 @@ type Config struct {
 	// optional default values for the console flags
 	DefaultDev            bool
 	DefaultDataDir        string // if not set, it will fallback to "./pb_data"
-	DefaultPostgresURL    string // if not set, it will fallback to "postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable"
+	DefaultPostgresURL    string // if not set, it will fallback to POSTGRES_URL, then "postgres://127.0.0.1:5432/postgres" (credentials from PGUSER/PGPASSWORD)
 	DefaultPostgresDataDb string // if not set, it will fallback to "pb-data"
 	DefaultPostgresAuxDb  string // if not set, it will fallback to "pb-auxiliary"
 	DefaultRealtimeBridge *bool  // if not set, it will fallback to the `true`
@@ -106,7 +106,8 @@ func NewWithConfig(config Config) *PocketBase {
 	}
 	if config.DefaultPostgresURL == "" {
 		if config.DefaultPostgresURL = os.Getenv("POSTGRES_URL"); config.DefaultPostgresURL == "" {
-			config.DefaultPostgresURL = "postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable"
+			// burrowDB: no credentials in the fallback; pgx takes the user and password from PGUSER/PGPASSWORD
+			config.DefaultPostgresURL = "postgres://127.0.0.1:5432/postgres"
 		}
 	}
 	if config.DefaultPostgresDataDb == "" {
@@ -164,6 +165,14 @@ func NewWithConfig(config Config) *PocketBase {
 	// parse base flags
 	// (errors are ignored, since the full flags parsing happens on Execute())
 	pb.eagerParseFlags(&config)
+
+	// burrowDB: resolve the connection strings the flags left empty (see eagerParseFlags)
+	if pb.postgresUrlFlag == "" {
+		pb.postgresUrlFlag = config.DefaultPostgresURL
+	}
+	if pb.postgresDirectFlag == "" {
+		pb.postgresDirectFlag = os.Getenv("POSTGRES_DIRECT_URL")
+	}
 
 	// initialize the app instance
 	pb.App = core.NewBaseApp(core.BaseAppConfig{
@@ -269,18 +278,21 @@ func (pb *PocketBase) eagerParseFlags(config *Config) error {
 		"the PocketBase data directory",
 	)
 
+	// burrowDB: the connection strings carry the password, so the flags default to "" (cobra prints defaults in
+	// --help) and the environment is resolved after parsing. Prefer the environment over these flags: a value on the
+	// command line is visible in the process list.
 	pb.RootCmd.PersistentFlags().StringVar(
 		&pb.postgresUrlFlag,
 		"postgresUrl",
-		config.DefaultPostgresURL,
+		"",
 		"the Postgres connection string (if not set, it will fallback to the POSTGRES_URL env variable)",
 	)
 
 	pb.RootCmd.PersistentFlags().StringVar(
 		&pb.postgresDirectFlag,
 		"postgresDirectUrl",
-		os.Getenv("POSTGRES_DIRECT_URL"),
-		"optional Postgres connection string that bypasses the pooler (realtime LISTEN connections); falls back to --postgresUrl",
+		"",
+		"optional Postgres connection string that bypasses the pooler (realtime LISTEN connections); falls back to the POSTGRES_DIRECT_URL env variable, then --postgresUrl",
 	)
 
 	pb.RootCmd.PersistentFlags().StringVar(

@@ -109,7 +109,11 @@ func (validator *collectionValidator) run() error {
 		validation.Field(
 			&validator.new.Name,
 			validation.Required,
+			/* SQLite:
 			validation.Length(1, 255),
+			*/
+			// PostgreSQL: the collection name is the table name (see PostgresMaxIdentifierLength)
+			validation.Length(1, PostgresMaxIdentifierLength),
 			validation.By(checkForVia),
 			validation.Match(collectionNameRegex),
 			validation.By(validator.ensureNoSystemNameChange),
@@ -546,6 +550,16 @@ func (cv *collectionValidator) checkIndexes(value any) error {
 				strconv.Itoa(i): validation.NewError(
 					"validation_invalid_index_expression",
 					"Invalid CREATE INDEX expression.",
+				),
+			}
+		}
+
+		// PostgreSQL: a longer index name is truncated and can collide with another (see PostgresMaxIdentifierLength)
+		if len(parsed.IndexName) > PostgresMaxIdentifierLength {
+			return validation.Errors{
+				strconv.Itoa(i): validation.NewError(
+					"validation_index_name_too_long",
+					fmt.Sprintf("The index name must be at most %d characters.", PostgresMaxIdentifierLength),
 				),
 			}
 		}

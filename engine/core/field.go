@@ -13,6 +13,10 @@ import (
 
 var fieldNameRegex = regexp.MustCompile(`^\w+$`)
 
+// PostgresMaxIdentifierLength is PostgreSQL's identifier limit (NAMEDATALEN-1): longer table, column and index names
+// are silently truncated, so two long names with the same prefix collide (burrowDB).
+const PostgresMaxIdentifierLength = 63
+
 const maxSafeJSONInt int64 = 1<<53 - 1
 
 // Commonly used field names.
@@ -242,7 +246,11 @@ func DefaultFieldNameValidationRule(value any) error {
 
 	rules := []validation.Rule{
 		validation.Required,
+		/* SQLite:
 		validation.Length(1, 100),
+		*/
+		// PostgreSQL: a field name is a column name; longer ones are truncated to 63 bytes (names are ASCII \w)
+		validation.Length(1, PostgresMaxIdentifierLength),
 		validation.Match(fieldNameRegex),
 		validation.NotIn(excludeNames...),
 		validation.By(checkForVia),

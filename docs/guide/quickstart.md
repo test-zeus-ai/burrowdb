@@ -29,14 +29,15 @@ burrow up local --source . --replicas 3
 ```
 
 `--source .` builds the image `burrowdb:local` from the checkout. Without it, `burrow up` pulls
-`ghcr.io/test-zeus-ai/burrowdb:latest`, which is not published while the project is private.
+`ghcr.io/test-zeus-ai/burrowdb:latest`; until the first release is published, use `--source`.
 
 What happens:
 
 1. The Compose project is written to `~/.burrow/stacks/local` (`--dir` to change it), with a `.env`
    file of generated secrets (mode 0600). Running `burrow up local` again keeps those secrets.
-2. PostgreSQL 17, pgbouncer and MinIO start. MinIO gets two buckets: `burrow` for files and
-   `burrow-backups` for backups.
+2. PostgreSQL 17, pgbouncer and MinIO start. On its first start PostgreSQL creates the role `burrow`
+   (`LOGIN CREATEDB`, not a superuser) that every burrow process connects as. MinIO gets two buckets:
+   `burrow` for files and `burrow-backups` for backups.
 3. The `migrate` service runs `burrow migrate` once: it creates the `burrow_data` and `burrow_aux`
    databases, applies the migrations, writes the settings from the environment (S3, backups, app URL)
    and creates the superuser.

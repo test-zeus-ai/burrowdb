@@ -10,5 +10,9 @@ var Skills embed.FS
 
 // Deploy is the deploy kit used by `burrow up`: the compose stack, the Helm chart and the Terraform modules.
 //
-//go:embed all:deploy/compose all:charts/burrowdb all:deploy/terraform
+// The Terraform modules are listed file by file so a local `terraform init` (.terraform/, state, plans) is never
+// embedded in the binary.
+//
+//go:embed all:deploy/compose all:charts/burrowdb
+//go:embed deploy/terraform/*/*.tf deploy/terraform/*/.terraform.lock.hcl
 var Deploy embed.FS

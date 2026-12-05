@@ -94,31 +94,6 @@ func readSourceCollections(ctx context.Context, db *sql.DB) ([]sourceCollection,
 	return out, rows.Err()
 }
 
-var (
-	reWhere   = regexp.MustCompile(`(?is)\bWHERE\b(.*)$`)
-	reEq1     = regexp.MustCompile(`(?i)(=|IS)\s*1\b`)
-	reEq0     = regexp.MustCompile(`(?i)(=|IS)\s*0\b`)
-	reNotEq1  = regexp.MustCompile(`(?i)(!=|<>)\s*1\b`)
-	reNotEq0  = regexp.MustCompile(`(?i)(!=|<>)\s*0\b`)
-	reNoCaseQ = regexp.MustCompile("(?i)COLLATE\\s+NOCASE")
-)
-
-// rewriteIndex turns stored SQLite index SQL into Postgres: backtick identifiers become double quoted, integer
-// boolean literals in a partial index predicate become TRUE/FALSE.
-func rewriteIndex(sqlText string) string {
-	s := strings.ReplaceAll(sqlText, "`", `"`)
-	s = reNoCaseQ.ReplaceAllString(s, `COLLATE "nocase"`)
-	if loc := reWhere.FindStringIndex(s); loc != nil {
-		head, tail := s[:loc[0]], s[loc[0]:]
-		tail = reNotEq1.ReplaceAllString(tail, "$1 TRUE")
-		tail = reNotEq0.ReplaceAllString(tail, "$1 FALSE")
-		tail = reEq1.ReplaceAllString(tail, "$1 TRUE")
-		tail = reEq0.ReplaceAllString(tail, "$1 FALSE")
-		s = head + tail
-	}
-	return s
-}
-
 func cmdSchema(o *options, auxDB string, withIndexes bool) error {
 	ctx := context.Background()
 	src, err := openSQLite(o.sqlitePath, true)
@@ -144,7 +119,7 @@ func cmdSchema(o *options, auxDB string, withIndexes bool) error {
 		} else {
 			rewritten := make([]string, 0, len(c.Indexes))
 			for _, i := range c.Indexes {
-				rewritten = append(rewritten, rewriteIndex(i))
+				rewritten = append(rewritten, rewriteIndex(i, boolColumns(c)))
 			}
 			m["indexes"] = rewritten
 		}
@@ -216,7 +191,7 @@ func cmdIndexes(o *options, auxDB string) error {
 		}
 		for _, idx := range c.Indexes {
 			total++
-			rw := rewriteIndex(idx)
+			rw := rewriteIndex(idx, boolColumns(c))
 			nm := indexName(rw)
 			if tbl, ok := existing[pgIdent(nm)]; nm != "" && ok {
 				if !strings.EqualFold(tbl, c.Name) {
@@ -314,7 +289,7 @@ func cmdIndexes(o *options, auxDB string) error {
 	}
 	fmt.Println("indexes: ANALYZE done")
 	if o.report != "" {
-		_ = os.WriteFile(o.report, []byte(jsonOf(map[string]any{"created": nCreated, "total": total, "failed": results})), 0o644)
+		_ = writeReport(o.report, []byte(jsonOf(map[string]any{"created": nCreated, "total": total, "failed": results})))
 	}
 	if len(results) > 0 {
 		return fmt.Errorf("%d index definitions could not be created", len(results))
@@ -367,7 +342,7 @@ func truncatedNameClashes(cols []sourceCollection) []string {
 			continue
 		}
 		for _, idx := range c.Indexes {
-			nm := indexName(rewriteIndex(idx))
+			nm := indexName(rewriteIndex(idx, nil))
 			if nm == "" {
 				continue
 			}

@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/test-zeus-ai/burrowdb/internal/client"
@@ -188,7 +191,10 @@ func newRecordsCmd() *cobra.Command {
 				}
 				return emitRaw(out, "id", "created", "updated")
 			}
-			var items []json.RawMessage
+			if perPage < 1 || perPage > 1000 {
+				return usageError{"--per-page must be between 1 and 1000"}
+			}
+			items := []json.RawMessage{}
 			q.Set("skipTotal", "1")
 			for p := 1; ; p++ {
 				q.Set("page", strconv.Itoa(p))
@@ -382,14 +388,17 @@ func newFilesCmd() *cobra.Command {
 
 func newRealtimeCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "realtime", Short: "Realtime events"}
-	cmd.AddCommand(&cobra.Command{
+	var once bool
+	watch := &cobra.Command{
 		Use:   "watch TOPIC...",
 		Short: "Stream realtime events as NDJSON (topic: COLLECTION, COLLECTION/* or COLLECTION/ID)",
-		Args:  cobra.MinimumNArgs(1),
+		Long: "Stream realtime events as NDJSON. When the stream drops, watch reconnects with backoff and prints\n" +
+			"a \"subscribed\" line again: events sent while it was disconnected are not replayed, so refetch then.\n" +
+			"With --once it exits non-zero instead.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 			defer cancel()
-			enc := json.NewEncoder(os.Stdout)
 			topics := make([]string, len(args))
 			for i, a := range args {
 				if !strings.Contains(a, "/") {
@@ -397,12 +406,62 @@ func newRealtimeCmd() *cobra.Command {
 				}
 				topics[i] = a
 			}
-			return clientFromFlags().Subscribe(c, topics,
-				func() { _ = enc.Encode(map[string]any{"event": "subscribed", "topics": topics}) },
-				func(ev client.Event) { _ = enc.Encode(map[string]any{"event": ev.Name, "data": ev.Data}) })
+			return watchRealtime(c, clientFromFlags(), topics, once, os.Stdout, os.Stderr)
 		},
-	})
+	}
+	watch.Flags().BoolVar(&once, "once", false, "exit (non-zero) when the stream drops instead of reconnecting")
+	cmd.AddCommand(watch)
 	return cmd
+}
+
+// watchRealtime streams events as NDJSON to out and reconnects with backoff (up to 30 s)
+// until ctx ends. Events whose data is not JSON are reported on errOut, never dropped silently.
+func watchRealtime(ctx context.Context, cl *client.Client, topics []string, once bool, out, errOut io.Writer) error {
+	enc := json.NewEncoder(out)
+	backoff := time.Second
+	for {
+		connected := false
+		err := cl.Subscribe(ctx, topics,
+			func() {
+				connected = true
+				backoff = time.Second
+				_ = enc.Encode(map[string]any{"event": "subscribed", "topics": topics})
+			},
+			func(ev client.Event) {
+				if len(ev.Data) == 0 || !json.Valid(ev.Data) {
+					fmt.Fprintf(errOut, "realtime: event %q with data that is not JSON (%d bytes): %.200s\n", ev.Name, len(ev.Data), string(ev.Data))
+					return
+				}
+				if err := enc.Encode(map[string]any{"event": ev.Name, "data": ev.Data}); err != nil {
+					fmt.Fprintf(errOut, "realtime: write event: %v\n", err)
+				}
+			})
+		if ctx.Err() != nil {
+			return nil
+		}
+		var api *client.APIError
+		if errors.As(err, &api) && (api.Status == 401 || api.Status == 403 || api.Status == 404 || api.Status == 400) {
+			return err // reconnecting cannot fix these
+		}
+		if once {
+			if err == nil {
+				err = client.ErrStreamClosed
+			}
+			return err
+		}
+		if connected {
+			backoff = time.Second
+		}
+		fmt.Fprintf(errOut, "realtime: %v; reconnecting in %s\n", err, backoff)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > 30*time.Second {
+			backoff = 30 * time.Second
+		}
+	}
 }
 
 func newSQLCmd() *cobra.Command {

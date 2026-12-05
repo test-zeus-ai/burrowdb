@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -153,8 +154,19 @@ func ApplySettingsFromEnv(app core.App) (changed []string, err error) {
 	return changed, nil
 }
 
+// ensureSuperuser creates the first superuser from BURROW_SUPERUSER_EMAIL/PASSWORD. It only bootstraps an install: once
+// any real superuser exists nothing is created, so a superuser deleted on purpose is not brought back by the next migrate
+// or restart. Two replicas starting together may both try; the loser finds the account the winner created.
 func ensureSuperuser(app core.App, email, password string) (bool, error) {
 	if _, err := app.FindAuthRecordByEmail(core.CollectionNameSuperusers, email); err == nil {
+		return false, nil
+	}
+	existing, err := app.CountRecords(core.CollectionNameSuperusers,
+		dbx.Not(dbx.HashExp{core.FieldNameEmail: core.DefaultInstallerEmail}))
+	if err != nil {
+		return false, fmt.Errorf("count superusers: %w", err)
+	}
+	if existing > 0 {
 		return false, nil
 	}
 	if password == "" {
@@ -168,6 +180,9 @@ func ensureSuperuser(app core.App, email, password string) (bool, error) {
 	rec.SetEmail(email)
 	rec.SetPassword(password)
 	if err := app.Save(rec); err != nil {
+		if _, findErr := app.FindAuthRecordByEmail(core.CollectionNameSuperusers, email); findErr == nil {
+			return false, nil // another replica created it first
+		}
 		return false, fmt.Errorf("create superuser %s: %w", email, err)
 	}
 	return true, nil

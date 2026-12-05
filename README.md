@@ -96,8 +96,8 @@ burrowDB keeps PocketBase and changes what is underneath:
 - **Files and backups on S3-compatible storage**, so every replica sees the same files.
 - **A one-shot migrate step** (`burrow migrate`) that applies migrations once, under a PostgreSQL
   advisory lock, before the replicas serve.
-- **A way in and a way out.** Move a SQLite PocketBase in with checksummed verification, and export
-  back to a SQLite file that stock PocketBase serves.
+- **A way in and a way out.** Move a SQLite PocketBase in, with row counts and checksums that prove the
+  load and an API comparison of old and new, and export back to a SQLite file that stock PocketBase serves.
 
 ## Architecture
 
@@ -138,7 +138,7 @@ burrow up local --source . --replicas 3
 ```
 
 `--source .` builds the image from your checkout. Without it, `burrow up` pulls
-`ghcr.io/test-zeus-ai/burrowdb:latest`, which is not published while the project is private.
+`ghcr.io/test-zeus-ai/burrowdb:latest`; until the first release is published, use `--source`.
 
 `burrow up local` writes a Docker Compose project to `~/.burrow/stacks/local` with generated secrets,
 starts PostgreSQL, pgbouncer, MinIO, the migrate step, the API replicas, a cron worker and an nginx edge,
@@ -204,8 +204,10 @@ burrow up aws --apply --yes    # creates billable resources
 | `gcp` | VPC, GKE Autopilot, Cloud SQL for PostgreSQL 17 on a private IP, a GCS bucket (S3 interoperability with an HMAC key), then the Helm chart |
 | `azure` | VNet, AKS, Azure Database for PostgreSQL Flexible Server 17, then the Helm chart with in-cluster MinIO for files (Azure Blob has no S3 API) |
 
-These modules pass `terraform validate` but have not been applied against real cloud accounts yet.
-Read the plan before you apply. See [Clouds](docs/guide/clouds.md).
+`--apply` applies exactly the plan you reviewed. The API gets an internal load balancer by default;
+expose it publicly through an Ingress with TLS, or with an explicit allow-list (`public_lb`,
+`lb_source_ranges`). These modules pass `terraform validate` but have not been applied against real
+cloud accounts yet. Read the plan before you apply. See [Clouds](docs/guide/clouds.md).
 
 ## Scaling up and down
 
@@ -254,8 +256,12 @@ burrow skills install                             # copies the skills to ~/.clau
 ```
 
 Read tools are always there. Tools that change data (`create_record`, `update_record`,
-`delete_record`, `save_collection`, `import_collections`, `sql`, `create_backup`) refuse to run until
-the agent passes `confirm=true`, and `--read-only` does not register them at all.
+`delete_record`, `save_collection`, `import_collections`, `create_backup`) refuse to run until the
+agent passes `confirm=true`, and `--read-only` does not register them at all. The agent sets
+`confirm=true` itself, so it is a convention, not a security control: the real gate is your MCP host's
+approval prompt, and a token with only the access the agent needs. The raw `sql` tool is registered
+only with `burrow mcp --allow-sql`, and writes to system collections (`_superusers` and other names
+starting with `_`) need `--allow-system-collections`.
 
 The repository is also a Claude Code plugin marketplace. The `burrowdb` plugin brings the MCP server
 and six skills: `burrow-setup`, `burrow-connect-app`, `burrow-schema-and-data`,

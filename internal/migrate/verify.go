@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -237,7 +236,7 @@ func cmdVerify(o *options, fullMax, pct int, orphans bool) error {
 		}
 	}
 	if o.report != "" {
-		_ = os.WriteFile(o.report, []byte(jsonOf(map[string]any{"tables": results, "collection_mismatches": collBad, "orphans": orphanRows})), 0o644)
+		_ = writeReport(o.report, []byte(jsonOf(map[string]any{"tables": results, "collection_mismatches": collBad, "orphans": orphanRows})))
 	}
 	if bad > 0 || collBad > 0 || orphanBad > 0 {
 		return fmt.Errorf("verification failed: %d table mismatches, %d collection definition mismatches, %d orphan-count mismatches", bad, collBad, orphanBad)
@@ -787,17 +786,20 @@ func verifyIndexes(ctx context.Context, o *options, src *sql.DB) (int, error) {
 	}
 	defer conn.Close(ctx)
 	phys := map[string]map[string]bool{}
-	rows, err := conn.Query(ctx, "SELECT tablename, lower(indexname) FROM pg_indexes WHERE schemaname = 'public'")
+	physDef := map[string]map[string]string{}
+	rows, err := conn.Query(ctx, "SELECT tablename, lower(indexname), indexdef FROM pg_indexes WHERE schemaname = 'public'")
 	if err != nil {
 		return 0, err
 	}
 	for rows.Next() {
-		var t, n string
-		_ = rows.Scan(&t, &n)
+		var t, n, def string
+		_ = rows.Scan(&t, &n, &def)
 		if phys[t] == nil {
 			phys[t] = map[string]bool{}
+			physDef[t] = map[string]string{}
 		}
 		phys[t][n] = true
+		physDef[t][n] = def
 	}
 	rows.Close()
 	stored := map[string][]string{}
@@ -831,11 +833,18 @@ func verifyIndexes(ctx context.Context, o *options, src *sql.DB) (int, error) {
 			}
 		}
 		for _, i := range c.Indexes {
-			n := indexName(rewriteIndex(i))
+			rw := rewriteIndex(i, boolColumns(c))
+			n := indexName(rw)
 			checked++
 			if !phys[c.Name][pgIdent(n)] || (!c.System && !names[n]) {
 				bad++
 				fmt.Printf("  index %s of %s is missing (physical %v, stored %v)\n", n, c.Name, phys[c.Name][n], names[n])
+				continue
+			}
+			// same index name is not enough: uniqueness and the partial-index predicate must match too
+			if want, got := signatureOf(rw), signatureOf(physDef[c.Name][pgIdent(n)]); !want.equal(got) {
+				bad++
+				fmt.Printf("  index %s of %s differs from the source: want %+v, have %+v (%s)\n", n, c.Name, want, got, physDef[c.Name][pgIdent(n)])
 			}
 		}
 	}

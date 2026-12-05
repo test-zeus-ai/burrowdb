@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: ["/", "/engine", "/dbx"]
+    target-branch: dev
+    schedule: {interval: weekly}
+    groups:
+      go: {patterns: ["*"]}
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directory: /
+    target-branch: dev
+    schedule: {interval: weekly}
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
+    target-branch: dev
+    schedule: {interval: weekly}
+  - package-ecosystem: terraform
+    directories: ["/deploy/terraform/aws", "/deploy/terraform/gcp", "/deploy/terraform/azure"]
+    target-branch: dev
+    schedule: {interval: monthly}

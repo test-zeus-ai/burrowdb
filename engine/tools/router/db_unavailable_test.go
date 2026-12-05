@@ -42,7 +42,7 @@ func TestToApiErrorAnswers503WhenTheDatabaseIsUnavailable(t *testing.T) {
 		{"truncated request body", wrapped(errors.New("unexpected EOF")), 400},
 		{"client reset the connection", wrapped(errors.New("read tcp 10.0.0.2:8090->10.0.0.9:51000: connection reset by peer")), 400},
 		{"broken pipe to the client", wrapped(errors.New("write tcp 10.0.0.2:8090->10.0.0.9:51000: write: broken pipe")), 400},
-		{"another service refused", wrapped(errors.New("Post \"http://hatchet:7070\": dial tcp 10.0.0.5:7070: connect: connection refused")), 400},
+		{"another service refused", wrapped(errors.New("Post \"http://upstream.example:7070\": dial tcp 10.0.0.5:7070: connect: connection refused")), 400},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestToApiErrorAnswers503WhenTheDatabaseIsUnavailable(t *testing.T) {
 			if got.Status != c.want {
 				t.Fatalf("status %d, want %d (%v)", got.Status, c.want, c.err)
 			}
-			if c.want == http.StatusServiceUnavailable && got.Message != "The database is temporarily unavailable. Retry the request." {
+			if c.want == http.StatusServiceUnavailable && got.Message != router.DatabaseUnavailableMessage {
 				t.Fatalf("message %q", got.Message)
 			}
 		})

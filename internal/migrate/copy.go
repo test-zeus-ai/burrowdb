@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -261,7 +260,7 @@ func cmdCopy(o *options) error {
 				return fmt.Errorf("target table %s: %w (schema step incomplete?)", t, err)
 			}
 			if any {
-				return fmt.Errorf("target table %s is not empty and has no copy state; refusing to mix data (use an empty target, or -resume after an interrupted run)", t)
+				return fmt.Errorf("target table %s is not empty and has no copy state; refusing to mix data (use an empty target, or re-run copy after an interrupted run: it continues from its saved state)", t)
 			}
 		}
 	}
@@ -372,10 +371,10 @@ func cmdCopy(o *options) error {
 		}
 	}
 	if o.report != "" {
-		_ = os.WriteFile(o.report, []byte(jsonOf(map[string]any{"seconds": el.Seconds(), "rows": total, "failed": failed, "ranges": len(ranges), "tables": list, "conversions": conv, "empty_autodate_policy": emptyAutodate, "fallback_time": fallbackTime, "affected_rows": affectedRows})), 0o644)
+		_ = writeReport(o.report, []byte(jsonOf(map[string]any{"seconds": el.Seconds(), "rows": total, "failed": failed, "ranges": len(ranges), "tables": list, "conversions": conv, "empty_autodate_policy": emptyAutodate, "fallback_time": fallbackTime, "affected_rows": affectedRows})))
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d tables failed; fix the cause and re-run with -resume", failed)
+		return fmt.Errorf("%d tables failed; fix the cause and re-run copy (it continues)", failed)
 	}
 	if bad := unallowedConversions(conv); len(bad) > 0 {
 		return fmt.Errorf("conversions replaced values with a default or NULL and are not allow-listed (-allow-conversion table.column[:reason] once each has been looked at): %s",

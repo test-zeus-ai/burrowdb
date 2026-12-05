@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,22 +40,54 @@ func openSQLite(path string, readOnly bool) (*sql.DB, error) {
 	return db, db.Ping()
 }
 
+// checkPGURL accepts only a URL-form DSN (postgres://user:pass@host:port/db?...). A keyword DSN
+// ("host=... dbname=...") does not fail url.Parse, so it would silently lose host, user and
+// password and connect wherever the PG* environment or the socket defaults point.
+func checkPGURL(dsn string) (*url.URL, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("-pg-url (or BURROW_POSTGRES_DIRECT_URL) is required: postgres://USER@HOST:5432/postgres (put the password in PGPASSWORD to keep it out of the process list)")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
+		return nil, fmt.Errorf("-pg-url must be a URL such as postgres://USER@HOST:5432/postgres?sslmode=require (keyword DSNs are not accepted)")
+	}
+	return u, nil
+}
+
 // pgDSN returns the DSN for the named database on the server of o.pgURL.
-func (o *options) pgDSN(dbname string) string {
-	u, err := url.Parse(o.pgURL)
+func (o *options) pgDSN(dbname string) (string, error) {
+	u, err := checkPGURL(o.pgURL)
 	if err != nil {
-		return o.pgURL
+		return "", err
 	}
 	u.Path = "/" + dbname
-	return u.String()
+	u.RawPath = ""
+	return u.String(), nil
 }
 
 func (o *options) pgConn(ctx context.Context, dbname string) (*pgx.Conn, error) {
-	c, err := pgx.Connect(ctx, o.pgDSN(dbname))
+	dsn, err := o.pgDSN(dbname)
 	if err != nil {
-		return nil, fmt.Errorf("connect %s: %w", dbname, err)
+		return nil, err
+	}
+	c, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("connect %s: %w", dbname, redactErr(err, o.pgURL))
 	}
 	return c, nil
+}
+
+// redactErr removes the password of dsn from an error message.
+func redactErr(err error, dsn string) error {
+	u, perr := url.Parse(dsn)
+	if perr != nil || u.User == nil {
+		return err
+	}
+	pass, ok := u.User.Password()
+	if !ok || pass == "" || !strings.Contains(err.Error(), pass) {
+		return err
+	}
+	return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), pass, "xxxxx"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -106,9 +139,9 @@ func pgColumns(ctx context.Context, c *pgx.Conn, table string) ([]pgCol, error) 
 func qident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 func qlite(s string) string  { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
 
-// sqliteTables lists the user tables of a SQLite file (without sqlite_*, shadow and FTS tables, and without
-// Litestream's own bookkeeping tables _litestream_seq and _litestream_lock, which exist in every replicated
-// database and have no Postgres counterpart).
+// sqliteTables lists the user tables of a SQLite file (without sqlite_*, shadow and FTS tables, and without the
+// bookkeeping tables _litestream_seq and _litestream_lock that the Litestream replication tool adds to a database it
+// replicates; they have no Postgres counterpart).
 func sqliteTables(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'
 		AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE '\_litestream\_%' ESCAPE '\' ORDER BY name`)
@@ -159,7 +192,7 @@ func keyColumn(table string, cols []pgCol) string {
 func isUpsertTable(table string) bool { return table == "_params" || table == "_migrations" }
 
 // ---------------------------------------------------------------------------------------------
-// SQLite -> Postgres value conversion (P1)
+// SQLite -> Postgres value conversion
 
 var dateLayouts = []string{
 	"2006-01-02 15:04:05.000Z", "2006-01-02 15:04:05.999999999Z", "2006-01-02 15:04:05Z",
@@ -202,8 +235,7 @@ func parseDate(s string) (time.Time, error) {
 }
 
 // jsonNul decides what happens to a NUL in a JSON value: Postgres jsonb cannot store `\u0000` (or a raw NUL) and
-// SQLite does. replace (default) writes U+FFFD in its place, as the PostgreSQL engine does for the same writes
-// (pkg/handlers/common/json_nul.go); fail stops at the first such value. It applies to copy, verify and
+// SQLite does. replace (default) writes U+FFFD in its place and counts and logs the rows; fail stops at the first such value. It applies to copy, verify and
 // verify-sqlite alike, so the checksums stay comparable.
 var jsonNul = "replace"
 
@@ -248,7 +280,7 @@ func sanitizeJSONNul(s string) (string, int) {
 // or epoch. It is set from -empty-autodate and applies to copy, verify and verify-sqlite alike.
 var emptyAutodate = "fail"
 
-// fallbackTime is used when the "updated" fallback is empty as well (decision 2026-11-14: the migration timestamp).
+// fallbackTime is used when the "updated" fallback is empty as well (by default the time the migration ran).
 // Pass the same -fallback-time to copy, verify and verify-sqlite; the default is the start of the process.
 var fallbackTime = time.Now().UTC().Truncate(time.Millisecond)
 
@@ -744,4 +776,13 @@ func unallowedConversions(conv stats) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// writeReport writes a JSON report readable by the owner only: reports name tables, record ids and
+// sometimes values.
+func writeReport(path string, b []byte) error {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }

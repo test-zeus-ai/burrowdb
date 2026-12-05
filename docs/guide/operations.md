@@ -68,11 +68,34 @@ The restore loads each dump into a new database, then swaps it in: the live data
 connections, its sessions end, it is renamed to `<name>_pre_restore_<time>`, and the restored database
 takes its name. Every replica reconnects by name and reloads its caches.
 
-The previous database is kept so you can inspect or recover it; drop it yourself when you are done
-(`DROP DATABASE ...`), or set `BURROW_RESTORE_DROP_PREVIOUS=true` to drop it automatically.
+The previous database is kept so you can inspect or recover it. Nothing prunes these copies: list them
+with `SELECT datname FROM pg_database WHERE datname LIKE '%\_pre\_restore\_%'` and drop old ones yourself
+(`DROP DATABASE ...`), or set `BURROW_RESTORE_DROP_PREVIOUS=true` to drop each one automatically. If the
+final rename fails, the original database is renamed back and the install stays on its old data; if even
+that fails, both copies are kept (`<name>_pre_restore_<time>` and `<name>_restoring_<id>`) for a manual fix.
 
 Restore needs the database user to be allowed to create databases. Backup and restore were tested on
 every replica of a local stack.
+
+### Backup and console security
+
+- **Run burrowDB as a role that is not a PostgreSQL superuser.** Give it `CREATEDB` (for restores and the
+  first start) and ownership of its two databases, nothing more. The superuser SQL console and a restore
+  run statements as that role: a restore replays the SQL in the uploaded archive (`pg_restore` runs with
+  `--no-owner --no-privileges --exit-on-error`, which drops ownership and grants but not the statements
+  themselves), so with a superuser role a crafted backup or a console user could read server files or run
+  programs on the database host.
+- `pg_dump` and `pg_restore` get the password through `PGPASSWORD`, not on their command line. Backup zips
+  on local disk are created owner-only (0600) and temporary restore directories 0700; a backup holds every
+  password hash and the settings, so keep the backups bucket private too.
+- The SQL console (dashboard and `POST /api/sql`, superusers only) runs every statement in a transaction:
+  reads in a `READ ONLY` one, everything with `SET LOCAL statement_timeout` (`BURROW_SQL_CONSOLE_TIMEOUT`,
+  default `30s`, at most `3m`), so no setting stays on a pooled connection. It refuses `COPY`, `DO`,
+  `LOAD`, `ALTER SYSTEM`, creating extensions, languages or functions, role and database management,
+  `GRANT`/`REVOKE`, session-level `SET`/`RESET`, and the functions that read server files or open other
+  connections (`pg_read_file`, `pg_ls_dir`, `lo_import`, `dblink`, `query_to_xml` and similar). This list is
+  defence in depth; the role above is the boundary.
+- `BURROW_SQL_CONSOLE=readonly` limits the console to reads; `BURROW_SQL_CONSOLE=off` turns it off.
 
 ## Upgrades
 
@@ -127,6 +150,23 @@ giving up. `/readyz` reports `database unavailable`.
 
 Measured on the local stack under steady load: a pgbouncer restart, 3,649 of 3,649 requests answered 200;
 a PostgreSQL restart, 4,001 of 4,001.
+
+A write that fails with 503 may still have committed before the connection dropped. Retry reads and
+idempotent requests freely; before re-sending a create, check whether it landed (for example by a
+client-chosen record id, which makes the retry safe).
+
+## Realtime across replicas
+
+Each replica `LISTEN`s on PostgreSQL for the events other replicas send it. `NOTIFY` is not queued for a
+connection that is not listening, so events sent while a replica's `LISTEN` connection is down are lost.
+When the connection comes back, the replica closes its local realtime (SSE) connections; the SDKs reconnect
+and should refetch, as they do after any reconnect. Delivery is therefore at most once per connection:
+treat realtime as a signal to refresh, not as a log of every change.
+
+`LISTEN` and the backup lock need a session on the database itself. Set `BURROW_POSTGRES_DIRECT_URL`
+whenever `BURROW_POSTGRES_URL` points at pgbouncer in transaction mode; a replica logs a warning at start
+when the realtime bridge is on and no direct URL is set. A replica running role `all` with files on local
+disk also warns when it finds other replicas on the same database.
 
 ## Metrics
 

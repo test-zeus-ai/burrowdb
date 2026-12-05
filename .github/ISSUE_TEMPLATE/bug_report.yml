@@ -1,0 +1,28 @@
+name: Bug report
+description: Something in burrowDB does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security issues go to a private security advisory, not here (see SECURITY.md). Never paste passwords, tokens or connection strings."
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "What you did, what you expected and what you saw instead."}
+    validations: {required: true}
+  - type: textarea
+    id: repro
+    attributes: {label: How to reproduce, description: "The smallest set of steps, commands or requests."}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: burrowDB version, description: "burrow --version, or the image tag"}
+    validations: {required: true}
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where it runs
+      options: [local (Compose), kind, Kubernetes (Helm), AWS, GCP, Azure, other]
+    validations: {required: true}
+  - type: textarea
+    id: logs
+    attributes: {label: Logs, description: "Relevant output of the burrow pods or containers, with secrets removed.", render: text}

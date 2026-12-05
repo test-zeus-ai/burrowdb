@@ -1,8 +1,10 @@
 # burrowDB on Azure: an AKS cluster and Azure Database for PostgreSQL Flexible Server 17 on a delegated subnet,
 # then the Helm chart.
 #
-# Azure Blob Storage has no S3-compatible API, so files and backups go to the chart's in-cluster MinIO on premium
-# managed disks. Point s3.* at any external S3-compatible store instead if you have one.
+# Azure Blob Storage has no S3-compatible API, so files and backups go to the chart's in-cluster MinIO: one replica on
+# one premium managed disk, holding every file and every backup, from an image that no longer receives updates. That
+# is dev-grade storage: losing the disk loses both. For production, point s3.* at an external S3-compatible store and
+# keep backups somewhere else (docs/guide/clouds.md).
 #
 #   ARM_SUBSCRIPTION_ID=... burrow up azure
 #   ARM_SUBSCRIPTION_ID=... burrow up azure --apply --yes
@@ -25,8 +27,13 @@ variable "name" {
   default = "burrowdb"
 }
 variable "image" {
-  type    = string
-  default = "ghcr.io/test-zeus-ai/burrowdb:latest"
+  description = "Image reference: repo:tag, repo@sha256:digest or repo:tag@sha256:digest (registry ports are fine)."
+  type        = string
+  default     = "ghcr.io/test-zeus-ai/burrowdb:0.1.0"
+  validation {
+    condition     = can(regex("^[^@\\s]+?(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$", var.image))
+    error_message = "image must look like registry/repo[:tag][@sha256:digest]."
+  }
 }
 variable "api_replicas" {
   type    = number
@@ -49,13 +56,40 @@ variable "node_vm_size" {
   default = "Standard_D4ds_v5"
 }
 
+variable "public_lb" {
+  description = "Expose the API on an internet-facing load balancer (plain HTTP on port 80). Off: an internal load balancer reachable only inside the VPC. Put TLS in front (an Ingress) before serving real users."
+  type        = bool
+  default     = false
+}
+variable "lb_source_ranges" {
+  description = "Client CIDRs allowed to reach the load balancer. Required when public_lb is true (use [\"0.0.0.0/0\"] only on purpose)."
+  type        = list(string)
+  default     = []
+}
+variable "api_allowed_cidrs" {
+  description = "CIDRs allowed to reach the Kubernetes API endpoint (Terraform and kubectl run from here). Narrow it to your own addresses."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+variable "high_availability" {
+  description = "Zone-redundant high availability for the PostgreSQL server (a standby in a second zone, roughly doubles its cost)."
+  type        = bool
+  default     = false
+}
+
 provider "azurerm" {
   features {}
 }
 
 locals {
-  image_repo = split(":", var.image)[0]
-  image_tag  = try(split(":", var.image)[1], "latest")
+  # repo[:tag][@digest]; a ":" before the last "/" is a registry port, not a tag.
+  image_parts = regex("^(?P<repo>[^@]+?)(?::(?P<tag>[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}))?(?:@(?P<digest>sha256:[a-f0-9]{64}))?$", var.image)
+  image = {
+    repository = local.image_parts.repo
+    tag        = local.image_parts.tag == null ? "latest" : local.image_parts.tag
+    digest     = local.image_parts.digest == null ? "" : local.image_parts.digest
+  }
+  lb_annotations = var.public_lb ? {} : { "service.beta.kubernetes.io/azure-load-balancer-internal" = "true" }
 }
 
 resource "azurerm_resource_group" "rg" {
@@ -124,8 +158,21 @@ resource "azurerm_kubernetes_cluster" "aks" {
   identity {
     type = "SystemAssigned"
   }
+  # An allow-list for the API server; ["0.0.0.0/0"] leaves it open (AKS takes no block for that).
+  dynamic "api_server_access_profile" {
+    for_each = contains(var.api_allowed_cidrs, "0.0.0.0/0") ? [] : [1]
+    content {
+      authorized_ip_ranges = var.api_allowed_cidrs
+    }
+  }
 }
 
+# The administrator login (burrow_admin, azure_pg_admin) is used only by the chart's db-bootstrap init container to
+# create the app role "burrow" (LOGIN CREATEDB) and its databases; burrowDB always connects as "burrow".
+resource "random_password" "db_admin" {
+  length  = 32
+  special = false
+}
 resource "random_password" "db" {
   length  = 32
   special = false
@@ -143,16 +190,36 @@ resource "azurerm_postgresql_flexible_server" "pg" {
   delegated_subnet_id           = azurerm_subnet.pg.id
   private_dns_zone_id           = azurerm_private_dns_zone.pg.id
   public_network_access_enabled = false
-  administrator_login           = "burrow"
-  administrator_password        = random_password.db.result
+  administrator_login           = "burrow_admin"
+  administrator_password        = random_password.db_admin.result
   zone                          = "1"
   depends_on                    = [azurerm_private_dns_zone_virtual_network_link.pg]
+  dynamic "high_availability" {
+    for_each = var.high_availability ? [1] : []
+    content {
+      mode                      = "ZoneRedundant"
+      standby_availability_zone = "2"
+    }
+  }
 }
 
 resource "azurerm_postgresql_flexible_server_configuration" "jit" {
   name      = "jit"
   server_id = azurerm_postgresql_flexible_server.pg.id
   value     = "off"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "idle_in_transaction" {
+  name      = "idle_in_transaction_session_timeout"
+  server_id = azurerm_postgresql_flexible_server.pg.id
+  value     = "60000"
+}
+
+# Azure only lets allow-listed extensions be created; burrowDB's migrations create pgcrypto.
+resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
+  name      = "azure.extensions"
+  server_id = azurerm_postgresql_flexible_server.pg.id
+  value     = "PGCRYPTO"
 }
 
 provider "helm" {
@@ -165,21 +232,41 @@ provider "helm" {
 }
 
 resource "helm_release" "burrowdb" {
+  lifecycle {
+    precondition {
+      condition     = !var.public_lb || length(var.lb_source_ranges) > 0
+      error_message = "public_lb = true needs lb_source_ranges (the client CIDRs allowed in)."
+    }
+  }
+
   name             = "burrowdb"
   namespace        = "burrowdb"
   create_namespace = true
   chart            = "${path.module}/chart"
   wait             = true
   timeout          = 900
-  depends_on       = [azurerm_postgresql_flexible_server_configuration.jit]
+  depends_on = [
+    azurerm_postgresql_flexible_server_configuration.jit,
+    azurerm_postgresql_flexible_server_configuration.idle_in_transaction,
+    azurerm_postgresql_flexible_server_configuration.extensions,
+  ]
 
   values = [yamlencode({
-    image     = { repository = local.image_repo, tag = local.image_tag }
+    image     = local.image
     api       = { replicas = var.api_replicas }
     appURL    = var.app_url
     superuser = { email = var.superuser_email }
-    service   = { type = "LoadBalancer" }
-    postgres  = { host = azurerm_postgresql_flexible_server.pg.fqdn, password = random_password.db.result, sslmode = "require" }
+    service = {
+      type                     = "LoadBalancer"
+      annotations              = local.lb_annotations
+      loadBalancerSourceRanges = var.lb_source_ranges
+    }
+    postgres = {
+      host     = azurerm_postgresql_flexible_server.pg.fqdn
+      password = random_password.db.result
+      sslmode  = "require"
+      admin    = { user = "burrow_admin", password = random_password.db_admin.result }
+    }
     pgbouncer = { replicas = 2 }
     s3 = {
       bucket         = "burrow"

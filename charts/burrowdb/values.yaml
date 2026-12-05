@@ -4,9 +4,18 @@
 image:
   repository: ghcr.io/test-zeus-ai/burrowdb
   tag: ""            # defaults to the chart appVersion
-  pullPolicy: IfNotPresent
+  digest: ""         # sha256:..., wins over tag when set
+  pullPolicy: ""     # empty: Always for a "latest" tag, IfNotPresent otherwise
 
 imagePullSecrets: []
+
+# How the chart gets secrets it is not given (see templates/secret.yaml):
+#   generate  generate them once and keep them across `helm upgrade` by reading the live Secret (helm install/upgrade).
+#   explicit  never generate: every needed secret comes from values or an existing Secret, and rendering fails
+#             otherwise. Use it with Argo CD, Flux or `helm template | kubectl apply`, where the chart cannot read the
+#             live Secret and generating would rotate the database password and the encryption key on every sync.
+secrets:
+  mode: generate
 
 # API replicas: serve REST, the dashboard and realtime. No cron jobs run here.
 api:
@@ -23,6 +32,9 @@ api:
     minAvailable: 1
   # Seconds a stopping pod keeps serving before SIGTERM, so the Service drops it first.
   preStopSleepSeconds: 10
+  # How long a pod finishes in-flight requests and open realtime streams after SIGTERM. Keep it below
+  # terminationGracePeriodSeconds minus preStopSleepSeconds.
+  shutdownTimeout: 30s
   terminationGracePeriodSeconds: 45
 
 # Cron workers: run cron jobs (each tick once across the cluster) and serve only health and metrics.
@@ -32,10 +44,21 @@ worker:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}
 
+# Spread api, worker and pgbouncer replicas over nodes and zones when possible (soft: never blocks scheduling).
+topologySpread: true
+
 service:
   type: ClusterIP
   port: 80
+  annotations: {}             # e.g. an internal load balancer: service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+  # With type LoadBalancer: the client ranges allowed to reach it. Leave a public load balancer open to the internet
+  # only on purpose; prefer an Ingress with TLS.
+  loadBalancerSourceRanges: []
+  loadBalancerClass: ""
+  externalTrafficPolicy: ""   # Local keeps client source IPs (and makes loadBalancerSourceRanges exact)
 
+# The way to expose burrowDB publicly: HTTPS through your ingress controller. /metrics, /livez and /readyz answer
+# without authentication; block /metrics at the ingress (see docs/guide/kubernetes.md) if that matters to you.
 ingress:
   enabled: false
   className: ""
@@ -43,9 +66,13 @@ ingress:
   host: ""
   tls: []
 
-# PostgreSQL. burrowDB uses two databases (data and auxiliary/logs) and creates them on the first migrate step
-# when its user may (createDatabases). The direct connection carries DDL, LISTEN/NOTIFY and backups; everything
-# else goes through pgbouncer when it is enabled.
+# PostgreSQL. burrowDB uses two databases (data and auxiliary/logs). The direct connection carries DDL,
+# LISTEN/NOTIFY and backups; everything else goes through pgbouncer when it is enabled.
+#
+# The app connects as `user`, which should be an ordinary role with LOGIN and CREATEDB that owns the two databases,
+# never a superuser: the dashboard's SQL console and backup restore run with this role's rights. Set admin.user to an
+# admin role (the RDS/Cloud SQL/Azure admin login) and the chart creates the app role and the databases with it in
+# an init container; or create them yourself and leave admin.user empty.
 postgres:
   host: ""                    # e.g. mydb.xxxx.eu-west-1.rds.amazonaws.com
   port: 5432
@@ -55,26 +82,37 @@ postgres:
   sslmode: require
   dataDB: burrow_data
   auxDB: burrow_aux
+  # Lets the migrate step create the two databases when they are missing (api and worker pods never do).
   createDatabases: true
+  admin:
+    user: ""                  # admin role used only to create the app role and databases; "postgres" when bundled
+    password: ""
+    existingSecret: ""        # Secret with key postgres-admin-password
+    database: postgres
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
   # In-cluster PostgreSQL for tests and kind (not for production).
   bundled:
     enabled: false
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     storage: 5Gi
     storageClass: ""
 
 pgbouncer:
   enabled: true
   replicas: 2
-  image: edoburu/pgbouncer:v1.23.0-p1
+  image: edoburu/pgbouncer:v1.23.0-p1@sha256:d5d4986bed01917813c138c95fbd0ecbc15db8383c5e19dbb75a4444a2f579a0
   defaultPoolSize: 20
   maxDbConnections: 80        # per pgbouncer replica: keep replicas x this under max_connections
   maxClientConn: 2000
+  podDisruptionBudget:
+    minAvailable: 1           # applied when replicas > 1: a drain never takes every pooler at once
   resources:
     requests: {cpu: 50m, memory: 32Mi}
     limits: {memory: 128Mi}
 
 # Files and backups on S3-compatible storage. Needed with more than one replica.
+# The engine signs S3 requests with static access keys only (no IRSA / workload identity yet, see ROADMAP.md): give it
+# a key limited to this bucket.
 s3:
   endpoint: ""                # empty for AWS S3; https://storage.googleapis.com for GCS (HMAC keys)
   bucket: ""
@@ -83,14 +121,17 @@ s3:
   secret: ""
   existingSecret: ""          # Secret with keys s3-access-key, s3-secret
   forcePathStyle: false
-  # In-cluster MinIO for tests and kind (not for production).
+  # In-cluster single-replica MinIO on one disk, for tests and kind. Not for production: losing the disk loses every
+  # file and every backup, and the image (bitnamilegacy) no longer receives updates.
   bundled:
     enabled: false
-    image: bitnamilegacy/minio:2025.7.23-debian-12-r3
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r3@sha256:953d489a81cc4de7975f90e07202189c4325da39b0b92470b6a13c7ea99e36cd
     storage: 5Gi
     storageClass: ""
 
 backups:
+  # Scheduled backups, written to S3 (they are not scheduled when S3 is not configured, because a pod's local disk
+  # does not survive a restart). Empty turns them off.
   cron: "0 3 * * *"
   maxKeep: 7
   bucket: ""                  # defaults to s3.bucket; backups then live under the bucket's pb_backups/ prefix
@@ -111,11 +152,13 @@ senderName: ""
 # First superuser, created by the migrate step if it does not exist. Never resets an existing password.
 superuser:
   email: ""
-  password: ""                # generated (and kept across upgrades) when empty and email is set
+  password: ""                # generated (secrets.mode=generate) when empty and email is set
   existingSecret: ""          # Secret with key superuser-password
 
-# Encrypts settings secrets at rest (32 characters). Generated and kept across upgrades when empty.
+# Encrypts settings secrets at rest (32 characters). Generated when empty (secrets.mode=generate). Changing it later
+# makes stored settings unreadable: keep it in an existing Secret for GitOps.
 encryptionKey: ""
+encryptionKeyExistingSecret: ""   # Secret with key encryption-key
 
 # JS hooks and migrations, by file name, mounted at /pb_hooks and /pb_migrations.
 hooks: {}
@@ -129,7 +172,10 @@ tolerations: []
 affinity: {}
 serviceAccount:
   create: true
-  annotations: {}             # e.g. eks.amazonaws.com/role-arn for S3 through IRSA
+  annotations: {}
 metrics:
   serviceMonitor:
     enabled: false
+# `helm test` runs a pod that checks /readyz through the Service.
+tests:
+  image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec

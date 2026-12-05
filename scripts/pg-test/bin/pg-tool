@@ -4,4 +4,5 @@
 tool="$1"; shift
 args=()
 for a in "$@"; do a="${a//127.0.0.1:${BURROW_TEST_PG_PORT:-55433}/127.0.0.1:5432}"; a="${a//localhost:${BURROW_TEST_PG_PORT:-55433}/127.0.0.1:5432}"; args+=("$a"); done
-exec docker exec -i burrow-test-pg "$tool" "${args[@]}"
+# PGPASSWORD (set by the engine instead of a password in the URL) is passed through by name
+exec docker exec -i -e PGPASSWORD burrow-test-pg "$tool" "${args[@]}"

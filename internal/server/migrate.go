@@ -10,6 +10,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 // migrateLockKey identifies the migrate step's advisory lock (keyed further by the data database).
@@ -37,7 +38,7 @@ func ConfigureMigrations(role Role, args []string) (bool, error) {
 		}
 		u, err := url.Parse(direct)
 		if err != nil {
-			return false, fmt.Errorf("invalid postgres url: %w", err)
+			return false, fmt.Errorf("invalid postgres url: %w", core.RedactDBError(err))
 		}
 		q := u.Query()
 		q.Set("default_query_exec_mode", "describe_exec")
@@ -73,7 +74,7 @@ func AcquireMigrateLock(ctx context.Context, timeout time.Duration) (func(), err
 	direct := firstEnv("POSTGRES_DIRECT_URL", "POSTGRES_URL")
 	u, err := url.Parse(direct)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("migrate lock: invalid postgres url: %w", core.RedactDBError(err))
 	}
 	u.Path = "/postgres"
 	q := u.Query()
@@ -86,7 +87,7 @@ func AcquireMigrateLock(ctx context.Context, timeout time.Duration) (func(), err
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("migrate lock: %w", err)
+		return nil, fmt.Errorf("migrate lock: %w", core.RedactDBError(err))
 	}
 	key := os.Getenv("POSTGRES_DATA_DB")
 	deadline := time.Now().Add(timeout)
@@ -95,7 +96,7 @@ func AcquireMigrateLock(ctx context.Context, timeout time.Duration) (func(), err
 		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext($2))`, migrateLockKey, key).Scan(&ok); err != nil {
 			conn.Close()
 			db.Close()
-			return nil, fmt.Errorf("migrate lock: %w", err)
+			return nil, fmt.Errorf("migrate lock: %w", core.RedactDBError(err))
 		}
 		if ok {
 			break
@@ -126,7 +127,7 @@ func ReconnectPoolers(ctx context.Context) []error {
 		}
 		u, err := url.Parse(raw)
 		if err != nil {
-			errs = append(errs, err)
+			errs = append(errs, core.RedactDBError(err))
 			continue
 		}
 		q := u.Query()
@@ -134,11 +135,11 @@ func ReconnectPoolers(ctx context.Context) []error {
 		u.RawQuery = q.Encode()
 		db, err := sql.Open("pgx", u.String())
 		if err != nil {
-			errs = append(errs, err)
+			errs = append(errs, core.RedactDBError(err))
 			continue
 		}
 		if _, err := db.ExecContext(ctx, "RECONNECT"); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", u.Host, err))
+			errs = append(errs, fmt.Errorf("%s: %w", u.Host, core.RedactDBError(err)))
 		}
 		db.Close()
 	}

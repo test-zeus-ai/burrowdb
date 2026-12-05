@@ -71,7 +71,7 @@ func (app *BaseApp) PostgresAdminURL(dbName string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid postgres url: %w", err)
+		return "", fmt.Errorf("invalid postgres url: %w", RedactDBError(err))
 	}
 	u.Path = "/" + dbName
 	q := u.Query()
@@ -83,12 +83,48 @@ func (app *BaseApp) PostgresAdminURL(dbName string) (string, error) {
 	return u.String(), nil
 }
 
-func pgToolCommand(ctx context.Context, envKey, def string, args ...string) *exec.Cmd {
+// postgresToolTarget returns the admin URL for dbName without its password, and the password, so pg_dump and
+// pg_restore get the password through PGPASSWORD instead of their command line (which `ps` shows).
+func (app *BaseApp) postgresToolTarget(dbName string) (string, string, error) {
+	raw, err := app.PostgresAdminURL(dbName)
+	if err != nil {
+		return "", "", err
+	}
+	return splitURLPassword(raw)
+}
+
+// splitURLPassword removes the password from a connection URL and returns it separately.
+func splitURLPassword(raw string) (string, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid postgres url: %w", RedactDBError(err))
+	}
+	if u.User == nil {
+		return u.String(), "", nil
+	}
+	pw, _ := u.User.Password()
+	u.User = url.User(u.User.Username())
+	return u.String(), pw, nil
+}
+
+// pgToolCommand builds a pg_dump/pg_restore command (BURROW_PG_DUMP / BURROW_PG_RESTORE may name a wrapper).
+// A non-empty password is passed as PGPASSWORD in the child's environment only.
+func pgToolCommand(ctx context.Context, envKey, def, password string, args ...string) *exec.Cmd {
 	parts := strings.Fields(os.Getenv(envKey))
 	if len(parts) == 0 {
 		parts = []string{def}
 	}
-	return exec.CommandContext(ctx, parts[0], append(parts[1:], args...)...)
+	cmd := exec.CommandContext(ctx, parts[0], append(parts[1:], args...)...)
+	if password != "" {
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "PGPASSWORD=") {
+				env = append(env, kv)
+			}
+		}
+		cmd.Env = append(env, "PGPASSWORD="+password)
+	}
+	return cmd
 }
 
 // withClusterBackupLock runs fn while holding a session advisory lock on a direct connection, so only
@@ -122,7 +158,7 @@ func (app *BaseApp) withClusterBackupLock(ctx context.Context, fn func() error) 
 }
 
 func (app *BaseApp) pgDumpToZip(ctx context.Context, z *zipWriter, dbName, entry string) error {
-	dbURL, err := app.PostgresAdminURL(dbName)
+	dbURL, password, err := app.postgresToolTarget(dbName)
 	if err != nil {
 		return err
 	}
@@ -132,19 +168,19 @@ func (app *BaseApp) pgDumpToZip(ctx context.Context, z *zipWriter, dbName, entry
 	if err != nil {
 		return err
 	}
-	cmd := pgToolCommand(ctx, "BURROW_PG_DUMP", "pg_dump",
+	cmd := pgToolCommand(ctx, "BURROW_PG_DUMP", "pg_dump", password,
 		"--format=custom", "--compress=6", "--no-owner", "--no-privileges", "--dbname="+dbURL)
 	var stderr strings.Builder
 	cmd.Stdout = w
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("pg_dump %s: %w: %s", dbName, err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("pg_dump %s: %w: %s", dbName, err, RedactDBURL(strings.TrimSpace(stderr.String())))
 	}
 	return nil
 }
 
 func createPostgresZip(be *BackupEvent, app *BaseApp, tempZipPath string) error {
-	if err := os.MkdirAll(filepath.Dir(tempZipPath), os.ModePerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(tempZipPath), 0o700); err != nil {
 		return err
 	}
 	zipper, err := newZipWriter(tempZipPath)
@@ -220,17 +256,17 @@ func (app *BaseApp) restorePostgresDatabase(ctx context.Context, dbName, dumpPat
 	prevName := dbName + "_pre_restore_" + stamp
 
 	if _, err := admin.ExecContext(ctx, fmt.Sprintf(
-		`CREATE DATABASE %q ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`, tmpName)); err != nil {
+		`CREATE DATABASE %s ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`, pgIdent(tmpName))); err != nil {
 		return fmt.Errorf("create %s: %w", tmpName, err)
 	}
 	dropTmp := true
 	defer func() {
 		if dropTmp {
-			_, _ = admin.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS %q WITH (FORCE)`, tmpName))
+			_, _ = admin.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, pgIdent(tmpName)))
 		}
 	}()
 
-	tmpURL, err := app.PostgresAdminURL(tmpName)
+	tmpURL, password, err := app.postgresToolTarget(tmpName)
 	if err != nil {
 		return err
 	}
@@ -239,47 +275,31 @@ func (app *BaseApp) restorePostgresDatabase(ctx context.Context, dbName, dumpPat
 		return err
 	}
 	defer f.Close()
-	cmd := pgToolCommand(ctx, "BURROW_PG_RESTORE", "pg_restore",
+	// --no-owner/--no-privileges keep ownership and grants from the archive out; the statements in the archive
+	// still run as the app's role, which is why that role must not be a PostgreSQL superuser (see operations.md)
+	cmd := pgToolCommand(ctx, "BURROW_PG_RESTORE", "pg_restore", password,
 		"--no-owner", "--no-privileges", "--exit-on-error", "--dbname="+tmpURL)
 	var stderr strings.Builder
 	cmd.Stdin = f
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("pg_restore %s: %w: %s", dbName, err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("pg_restore %s: %w: %s", dbName, err, RedactDBURL(strings.TrimSpace(stderr.String())))
 	}
 
 	// swap names: nothing may connect to the live database between the end of its sessions and the rename
-	stmts := []string{
-		fmt.Sprintf(`ALTER DATABASE %q ALLOW_CONNECTIONS false`, dbName),
-		fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid()`, dbName),
-		fmt.Sprintf(`ALTER DATABASE %q RENAME TO %q`, dbName, prevName),
-		fmt.Sprintf(`ALTER DATABASE %q RENAME TO %q`, tmpName, dbName),
-		fmt.Sprintf(`ALTER DATABASE %q ALLOW_CONNECTIONS true`, prevName),
-	}
-	for i, st := range stmts {
-		var execErr error
-		for attempt := 0; attempt < 20; attempt++ {
-			if _, execErr = admin.ExecContext(ctx, st); execErr == nil {
-				break
-			}
-			// a session that raced the terminate: end it again and retry the rename
-			if i == 2 {
-				_, _ = admin.ExecContext(ctx, stmts[1])
-			}
-			time.Sleep(100 * time.Millisecond)
+	if err := swapRestoredDatabase(ctx, admin, dbName, tmpName, prevName); err != nil {
+		if errors.Is(err, errSwapKeepTmp) {
+			// the restored copy now carries the live name or is the only complete copy: never drop it
+			dropTmp = false
 		}
-		if execErr != nil {
-			if i >= 1 {
-				_, _ = admin.ExecContext(context.Background(), fmt.Sprintf(`ALTER DATABASE %q ALLOW_CONNECTIONS true`, dbName))
-			}
-			return fmt.Errorf("swap %s: %w", dbName, execErr)
-		}
+		return err
 	}
 	dropTmp = false
 
 	if os.Getenv("BURROW_RESTORE_DROP_PREVIOUS") == "true" {
-		_, _ = admin.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %q WITH (FORCE)`, prevName))
+		_, _ = admin.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, pgIdent(prevName)))
 	} else {
+		// kept for a manual rollback; nothing prunes these, drop old ones by hand (see operations.md)
 		app.Logger().Info("restore kept the previous database", "database", prevName)
 	}
 	return nil
@@ -328,5 +348,68 @@ func (app *BaseApp) reloadAfterPostgresRestore() error {
 				Bind(map[string]any{"msg": kind + "|empty-payload"}).Execute()
 		}
 	}
+	return nil
+}
+
+// pgIdent quotes a PostgreSQL identifier.
+func pgIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// pgLiteral quotes a PostgreSQL string literal.
+func pgLiteral(s string) string {
+	return `'` + strings.ReplaceAll(s, `'`, `''`) + `'`
+}
+
+// errSwapKeepTmp marks a swap failure after which the restored database must be kept.
+var errSwapKeepTmp = errors.New("restored database kept")
+
+// swapRestoredDatabase renames live -> prev and tmp -> live. On failure it puts the original name back when it can,
+// so a failed restore leaves the install on its old data rather than without a database.
+func swapRestoredDatabase(ctx context.Context, admin *sql.DB, dbName, tmpName, prevName string) error {
+	bg := context.Background()
+	run := func(c context.Context, st string) error { _, err := admin.ExecContext(c, st); return err }
+	retry := func(st string, onRetry func()) error {
+		var err error
+		for attempt := 0; attempt < 20; attempt++ {
+			if err = run(ctx, st); err == nil {
+				return nil
+			}
+			if onRetry != nil {
+				onRetry()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return err
+	}
+	terminate := fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()`, pgLiteral(dbName))
+	reopen := func(name string) {
+		_ = run(bg, fmt.Sprintf(`ALTER DATABASE %s ALLOW_CONNECTIONS true`, pgIdent(name)))
+	}
+
+	if err := retry(fmt.Sprintf(`ALTER DATABASE %s ALLOW_CONNECTIONS false`, pgIdent(dbName)), nil); err != nil {
+		return fmt.Errorf("swap %s: %w", dbName, err)
+	}
+	if err := retry(terminate, nil); err != nil {
+		reopen(dbName)
+		return fmt.Errorf("swap %s: %w", dbName, err)
+	}
+	// a session that raced the terminate: end it again and retry the rename
+	if err := retry(fmt.Sprintf(`ALTER DATABASE %s RENAME TO %s`, pgIdent(dbName), pgIdent(prevName)),
+		func() { _ = run(ctx, terminate) }); err != nil {
+		reopen(dbName)
+		return fmt.Errorf("swap %s: %w", dbName, err)
+	}
+	if err := retry(fmt.Sprintf(`ALTER DATABASE %s RENAME TO %s`, pgIdent(tmpName), pgIdent(dbName)), nil); err != nil {
+		// put the original back under its name; if that fails too, keep both copies for a manual fix
+		if backErr := run(bg, fmt.Sprintf(`ALTER DATABASE %s RENAME TO %s`, pgIdent(prevName), pgIdent(dbName))); backErr != nil {
+			return fmt.Errorf("swap %s: %w (and renaming %s back failed: %v; the restored copy is kept as %s): %w",
+				dbName, err, prevName, backErr, tmpName, errSwapKeepTmp)
+		}
+		reopen(dbName)
+		return fmt.Errorf("swap %s: %w (the original database was put back)", dbName, err)
+	}
+	// the restore itself succeeded at this point; a failure here only leaves the previous copy closed to connections
+	_ = retry(fmt.Sprintf(`ALTER DATABASE %s ALLOW_CONNECTIONS true`, pgIdent(prevName)), nil)
 	return nil
 }

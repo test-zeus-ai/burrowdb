@@ -2,6 +2,8 @@ package apis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,11 +117,35 @@ func bindRealtimeBridge(app core.App) {
 	app.OnModelAfterUpdateSuccess("_params").BindFunc(settingsChanged)
 }
 
+// parseSubscriptionUpsert reads the subscription from a "subscription_upsert" payload: "<json>|" (an older replica appended
+// "|<auth record json>", password hash and token key included, which is ignored: the record is read by reference).
+// burrowDB: the subscription JSON may itself contain "|" (a raw SSE or REST client subscribing with an unencoded filter),
+// so the payload is not split on "|": the first JSON value is decoded and the rest ignored.
+func parseSubscriptionUpsert(messagePayload string) (ClientSubscription, error) {
+	var subscription ClientSubscription
+	err := json.NewDecoder(strings.NewReader(messagePayload)).Decode(&subscription)
+	return subscription, err
+}
+
+// bridgedClientFor returns the broker's client for the subscription, registering a bridged client when there is none.
+// A client of another type under the same id (it should not happen) is reported and skipped rather than panicking the
+// listener goroutine.
+func (t *RealtimeBridge) bridgedClientFor(subscription *ClientSubscription) (IBridgedClient, bool) {
+	if c, err := t.app.SubscriptionsBroker().ClientById(subscription.ClientId); err == nil {
+		client, ok := c.(IBridgedClient)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "Realtime client is not a bridged client:", subscription.ClientId)
+		}
+		return client, ok
+	}
+	client := NewBridgedClient(t, subscription)
+	t.app.SubscriptionsBroker().Register(client)
+	return client, true
+}
+
 // resetIdleDBConnections drops pooled connections that may hold descriptions of the old table shape.
 func resetIdleDBConnections(app core.App) {
-	if r, ok := app.(interface{ ResetIdleDBConnections() }); ok {
-		r.ResetIdleDBConnections()
-	}
+	core.ResetIdleDBConnections(app)
 }
 
 // BroadcastClusterReload tells every replica (this one included) to reload a cache:
@@ -141,7 +167,7 @@ func BroadcastClusterReload(app core.App, kind string) {
 // 1. Listen upsert, delete events in _realtimeClients table.
 // 2. Listen collection_updated and settings_updated events.
 func (t *RealtimeBridge) listenSharedBridgeChannelLoop(ctx context.Context) {
-	loopOnNotification(ctx, t.app, "shared_bridge_channel", func() {
+	loopOnNotification(ctx, t.app, "shared_bridge_channel", func(bool) {
 		// When it connected to the stream, we need to reload all subscriptions
 		// to make sure that we have the latest state.
 		t.fullRefreshSubscriptions()
@@ -168,15 +194,7 @@ func (t *RealtimeBridge) listenSharedBridgeChannelLoop(ctx context.Context) {
 
 		switch messageType {
 		case "subscription_upsert":
-			// The payload carries the subscription only. An older replica appended the auth record as JSON (password hash and
-			// token key included); it is ignored and the record is read by reference.
-			subscriptionJson, _, _ := split2(messagePayload, "|")
-			if subscriptionJson == "" {
-				subscriptionJson = messagePayload
-			}
-
-			var subscription ClientSubscription
-			err := json.Unmarshal([]byte(subscriptionJson), &subscription)
+			subscription, err := parseSubscriptionUpsert(messagePayload)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Error unmarshalling notification payload:", err)
 				return
@@ -187,12 +205,9 @@ func (t *RealtimeBridge) listenSharedBridgeChannelLoop(ctx context.Context) {
 				return
 			}
 
-			var client IBridgedClient
-			if c, err := t.app.SubscriptionsBroker().ClientById(subscription.ClientId); err == nil {
-				client = c.(IBridgedClient)
-			} else {
-				client = NewBridgedClient(t, &subscription)
-				t.app.SubscriptionsBroker().Register(client)
+			client, ok := t.bridgedClientFor(&subscription)
+			if !ok {
+				return
 			}
 			client.ReceiveChanges(&subscription, "")
 		case "subscription_delete":
@@ -268,7 +283,14 @@ func (t *RealtimeBridge) resolveOverflow(payload string) (string, bool) {
 }
 
 func (b *RealtimeBridge) listenBridgeMessagesLoop(ctx context.Context) {
-	loopOnNotification(ctx, b.app, b.SelfChannelId(), nil, func(notification *pgconn.Notification) {
+	loopOnNotification(ctx, b.app, b.SelfChannelId(), func(reconnected bool) {
+		if reconnected {
+			// burrowDB: messages other replicas sent to this replica while its LISTEN was down are gone (NOTIFY is not
+			// queued for a channel nobody listens on). Close the local SSE connections so the SDKs reconnect and refetch,
+			// instead of leaving streams open that silently missed events.
+			b.dropLocalClients()
+		}
+	}, func(notification *pgconn.Notification) {
 		rawPayload, ok := b.resolveOverflow(notification.Payload)
 		if !ok {
 			return
@@ -351,12 +373,9 @@ func (t *RealtimeBridge) fullRefreshSubscriptions() {
 			fmt.Fprintln(os.Stderr, "Error scanning subscription:", err)
 			continue
 		}
-		var client IBridgedClient
-		if c, err := t.app.SubscriptionsBroker().ClientById(subscription.ClientId); err == nil {
-			client = c.(IBridgedClient)
-		} else {
-			client = NewBridgedClient(t, &subscription)
-			t.app.SubscriptionsBroker().Register(client)
+		client, ok := t.bridgedClientFor(&subscription)
+		if !ok {
+			continue
 		}
 		client.ReceiveChanges(&subscription, "")
 		delete(clientsToRemove, client.Id())
@@ -464,6 +483,22 @@ func (t *RealtimeBridge) heartbeatLoop(ctx context.Context) {
 }
 
 // announceLocalClients writes every client connected to this replica to the shared table again and tells the others.
+// dropLocalClients ends this replica's own realtime connections (the SSE handler returns when its client is discarded),
+// so their SDKs reconnect and refetch what they may have missed.
+func (t *RealtimeBridge) dropLocalClients() {
+	n := 0
+	for _, c := range t.app.SubscriptionsBroker().Clients() {
+		if client, ok := c.(IBridgedClient); ok && client.IsRemoteClient() {
+			continue
+		}
+		t.app.SubscriptionsBroker().Unregister(c.Id())
+		n++
+	}
+	if n > 0 {
+		t.app.Logger().Warn("realtime: the bridge LISTEN connection was lost; closed local connections so clients reconnect and refetch", "clients", n)
+	}
+}
+
 func (t *RealtimeBridge) announceLocalClients() {
 	for _, c := range t.app.SubscriptionsBroker().Clients() {
 		if client, ok := c.(IBridgedClient); ok && !client.IsRemoteClient() && !client.IsDiscarded() {
@@ -495,14 +530,21 @@ func (t *RealtimeBridge) App() core.App {
 	return t.app
 }
 
+// channelHostMax bounds the hostname part of a channel id. The id is a LISTEN channel name: PostgreSQL truncates
+// identifiers to 63 bytes for LISTEN but pg_notify rejects names of 64 bytes or more, so a long hostname (a Kubernetes
+// pod name reaches 63) would make every send to this replica fail.
+const channelHostMax = 40
+
 func genChannelId() string {
 	hostname, _ := os.Hostname()
 	randstr, _ := security.RandomStringByRegex(`[a-z0-9]{5}`)
-	channelId := "c" + "_" + hostname + "_" + randstr
+	return channelIdFor(hostname, randstr)
+}
 
-	// Normalize the channelId to be a valid Postgres identifier
-	// Only allow lowercase letters, numbers and underscores
-	channelId = strings.Map(func(r rune) rune {
+// channelIdFor builds "c_<host>_<rand>": lowercase letters, digits and underscores only, at most 48 bytes.
+func channelIdFor(hostname, randstr string) string {
+	// Normalize to a valid Postgres identifier: only lowercase letters, numbers and underscores
+	host := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
 			return r
 		}
@@ -510,15 +552,21 @@ func genChannelId() string {
 			return r + ('a' - 'A') // Convert to lowercase
 		}
 		return '_'
-	}, channelId)
-
-	return channelId
+	}, hostname)
+	if len(host) > channelHostMax {
+		sum := sha256.Sum256([]byte(hostname))
+		host = host[:channelHostMax-9] + "_" + hex.EncodeToString(sum[:4])
+	}
+	return "c_" + host + "_" + randstr
 }
 
 // listenLivenessEvery is how long a LISTEN connection waits for a notification before it is probed.
 var listenLivenessEvery = 30 * time.Second
 
-func loopOnNotification(ctx context.Context, app core.App, channel string, afterListenFunc func(), handler func(*pgconn.Notification)) {
+// loopOnNotification LISTENs on channel and hands every notification to handler, reconnecting after any error.
+// afterListenFunc runs after each successful LISTEN; its argument is false the first time and true after a reconnect.
+func loopOnNotification(ctx context.Context, app core.App, channel string, afterListenFunc func(reconnected bool), handler func(*pgconn.Notification)) {
+	listened := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -532,8 +580,9 @@ func loopOnNotification(ctx context.Context, app core.App, channel string, after
 				}
 
 				if afterListenFunc != nil {
-					afterListenFunc()
+					afterListenFunc(listened)
 				}
+				listened = true
 
 				for {
 					// Wait in slices and probe the connection between them: on a half-open connection (a failover without a

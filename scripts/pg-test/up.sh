@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts the PostgreSQL 17 + pgbouncer pair the engine test suite runs on.
+# Starts the PostgreSQL 17 + pgbouncer pair the engine test suite runs on, published on 127.0.0.1 only (test
+# credentials user/pass, fsync off: never expose these).
 #
 #   postgres 17, collation C, jit=off       127.0.0.1:${BURROW_TEST_PG_PORT:-55433}   direct: DDL, LISTEN, admin
 #   pgbouncer, transaction mode             127.0.0.1:${BURROW_TEST_PGB_PORT:-56433}  pooled: everything else
@@ -19,7 +20,7 @@ if ! docker ps --format '{{.Names}}' | grep -qx burrow-test-pg; then
   docker run -d --name burrow-test-pg --network burrow-test-net --shm-size=1g \
     -e POSTGRES_USER=user -e POSTGRES_PASSWORD=pass -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" \
     --tmpfs /var/lib/postgresql/data:rw,size=3g \
-    -p "${PG_PORT}:5432" "$PG_IMAGE" \
+    -p "127.0.0.1:${PG_PORT}:5432" "$PG_IMAGE" \
     -c jit=off -c max_connections=600 -c shared_buffers=256MB -c fsync=off -c synchronous_commit=off \
     -c full_page_writes=off >/dev/null
 fi
@@ -49,7 +50,7 @@ admin_users = user
 INI
 echo '"user" "pass"' > "$cfg/userlist.txt"
 docker rm -fv burrow-test-pgbouncer >/dev/null 2>&1 || true
-docker run -d --name burrow-test-pgbouncer --network burrow-test-net -p "${PGB_PORT}:5432" \
+docker run -d --name burrow-test-pgbouncer --network burrow-test-net -p "127.0.0.1:${PGB_PORT}:5432" \
   -v "$cfg/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro" -v "$cfg/userlist.txt:/etc/pgbouncer/userlist.txt:ro" \
   "$PGB_IMAGE" >/dev/null
 

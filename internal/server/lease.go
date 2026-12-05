@@ -140,18 +140,21 @@ func (l *Leaser) Guard(jobID string, tick time.Time) (bool, func()) {
 	}
 }
 
+// dbNowMillis is the database server's clock in Unix milliseconds. Lease times are compared on one clock (the
+// database's), so a replica whose clock is off by more than the TTL cannot take a live lease.
+const dbNowMillis = `(extract(epoch from clock_timestamp()) * 1000)::bigint`
+
 func (l *Leaser) claim(jobID string, tick time.Time) (bool, error) {
-	now := time.Now().UnixMilli()
 	slot := tick.Truncate(time.Minute).UnixMilli()
 	var holder string
 	err := l.db().NewQuery(`INSERT INTO "` + LeaseTable + `" ("job","slot","holder","expiresAt","runs","lastRunAt")
-		VALUES ({:job},{:slot},{:holder},{:exp},1,{:now})
+		VALUES ({:job},{:slot},{:holder},` + dbNowMillis + ` + {:ttl},1,` + dbNowMillis + `)
 		ON CONFLICT ("job") DO UPDATE SET
 			"slot" = EXCLUDED."slot", "holder" = EXCLUDED."holder", "expiresAt" = EXCLUDED."expiresAt",
 			"runs" = "` + LeaseTable + `"."runs" + 1, "lastRunAt" = EXCLUDED."lastRunAt"
-		WHERE "` + LeaseTable + `"."slot" < EXCLUDED."slot" AND "` + LeaseTable + `"."expiresAt" < {:now}
+		WHERE "` + LeaseTable + `"."slot" < EXCLUDED."slot" AND "` + LeaseTable + `"."expiresAt" < ` + dbNowMillis + `
 		RETURNING "holder"`).
-		Bind(dbx.Params{"job": jobID, "slot": slot, "holder": l.holder, "exp": now + l.ttl.Milliseconds(), "now": now}).
+		Bind(dbx.Params{"job": jobID, "slot": slot, "holder": l.holder, "ttl": l.ttl.Milliseconds()}).
 		Row(&holder)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no rows") {
@@ -162,6 +165,9 @@ func (l *Leaser) claim(jobID string, tick time.Time) (bool, error) {
 	return holder == l.holder, nil
 }
 
+// heartbeat extends the lease while the job runs. There is no fencing: a holder whose heartbeats keep failing for
+// longer than the TTL keeps running its job while another replica may claim the next slot. Jobs that must never
+// overlap need their own guard (for example an advisory lock inside the job).
 func (l *Leaser) heartbeat(ctx context.Context, jobID string) {
 	t := time.NewTicker(l.ttl / 3)
 	defer t.Stop()
@@ -170,8 +176,8 @@ func (l *Leaser) heartbeat(ctx context.Context, jobID string) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = {:exp} WHERE "job" = {:job} AND "holder" = {:holder}`).
-				Bind(dbx.Params{"exp": time.Now().Add(l.ttl).UnixMilli(), "job": jobID, "holder": l.holder}).Execute()
+			_, err := l.db().NewQuery(`UPDATE "` + LeaseTable + `" SET "expiresAt" = ` + dbNowMillis + ` + {:ttl} WHERE "job" = {:job} AND "holder" = {:holder}`).
+				Bind(dbx.Params{"ttl": l.ttl.Milliseconds(), "job": jobID, "holder": l.holder}).Execute()
 			if err != nil {
 				l.log.Warn("cron lease heartbeat failed", "job", jobID, "error", err)
 			}

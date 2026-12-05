@@ -54,7 +54,7 @@ template.
 
 ```bash
 burrow records list posts --filter 'published = true && views > 100' --sort -created --per-page 50
-burrow records list posts --all > posts.ndjson
+burrow records list posts --all > posts.json          # one JSON object: {"items": [...], "totalItems": N}
 burrow records create posts '{"title":"Hello"}' --file cover=./cover.png
 burrow records update posts ID '{"title":"New"}' --if-updated '2026-01-02 10:00:00.000Z'   # 409 if changed meanwhile
 burrow records delete posts ID
@@ -64,10 +64,13 @@ burrow sql "SELECT count(*) FROM posts WHERE meta->>'lang' = 'en'"
 
 Filters use PocketBase syntax (`=`, `!=`, `~`, `?=`, `&&`, `||`, `@now`, `meta.nested.key`).
 
-Exit codes: 0 ok, 3 auth, 4 not found, 5 conflict, 6 bad input, 7 unavailable (retry).
+Exit codes: 0 ok, 2 usage, 3 auth, 4 not found, 5 conflict, 6 bad input, 7 unavailable or rate-limited (retry).
 
 ## 5. With MCP
 
 Same operations as tools: `list_collections`, `get_collection`, `list_records`, `get_record`,
 `file_url`, and (with `confirm: true`) `save_collection`, `import_collections`, `create_record`,
-`update_record`, `delete_record`, `sql`. Read first, show the user the change, then write.
+`update_record`, `delete_record`, and `sql` when the server was started with `--allow-sql`. Read first,
+show the user the change, then write. `confirm` is a promise you make, not a lock: never set it before the
+user said yes. Writes to system collections (`_superusers` and other `_` names) are refused unless the
+server runs with `--allow-system-collections`.

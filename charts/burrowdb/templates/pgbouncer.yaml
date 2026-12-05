@@ -37,9 +37,13 @@ spec:
     metadata:
       labels: {{- include "burrowdb.selector" (dict "ctx" . "component" "pgbouncer") | nindent 8 }}
       annotations:
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        checksum/secret: {{ include "burrowdb.secretChecksum" . }}
     spec:
       terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      # The image runs as its postgres user (uid 70) and writes its config under /etc/pgbouncer at start.
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      {{- include "burrowdb.spread" (dict "ctx" . "component" "pgbouncer") | nindent 6 }}
       containers:
         - name: pgbouncer
           image: {{ .Values.pgbouncer.image }}
@@ -73,4 +77,5 @@ spec:
             preStop:
               exec: {command: ["sh", "-c", "sleep 5"]}
           resources: {{- toYaml .Values.pgbouncer.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
 {{- end }}

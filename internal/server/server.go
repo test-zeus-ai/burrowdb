@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase"
@@ -69,10 +70,7 @@ func Install(app *pocketbase.PocketBase, role Role) *Cluster {
 					e.App.Logger().Info("burrowDB: settings from environment", "changed", changed)
 				}
 			}
-			if role != RoleAll && !e.App.Settings().S3.Enabled {
-				e.App.Logger().Warn("burrowDB: files are on local disk while running as a cluster role; " +
-					"enable S3-compatible storage so every replica sees the same files")
-			}
+			warnClusterLayout(e.App, role)
 			e.App.Logger().Info("burrowDB replica started", "role", role, "leaseHolder", c.Leaser.Holder(), "version", Version)
 			return e.Next()
 		},
@@ -114,4 +112,38 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// warnClusterLayout logs the settings that only hold on a single replica: files on local disk, and LISTEN or the backup
+// lock on a URL that may be a transaction-mode pooler.
+func warnClusterLayout(app core.App, role Role) {
+	bridge := app.IsRealtimeBridgeEnabled()
+	if !app.Settings().S3.Enabled {
+		switch {
+		case role != RoleAll:
+			app.Logger().Warn("burrowDB: files are on local disk while running as a cluster role; " +
+				"enable S3-compatible storage so every replica sees the same files")
+		case bridge:
+			// role all with the bridge on may be one of several replicas: check once the replicas have registered
+			time.AfterFunc(clusterCheckDelay, func() { warnIfSeveralReplicas(app) })
+		}
+	}
+	if bridge && firstEnv("PB_POSTGRES_DIRECT_URL", "POSTGRES_DIRECT_URL") == "" {
+		app.Logger().Warn("burrowDB: BURROW_POSTGRES_DIRECT_URL is not set, so realtime LISTEN and the backup lock use " +
+			"BURROW_POSTGRES_URL; if that is a transaction-mode pooler (pgbouncer) they do not work reliably. " +
+			"Set BURROW_POSTGRES_DIRECT_URL to the database itself.")
+	}
+}
+
+// clusterCheckDelay is how long after start the replica count is checked.
+var clusterCheckDelay = 30 * time.Second
+
+func warnIfSeveralReplicas(app core.App) {
+	var n int
+	if err := app.DB().NewQuery(`SELECT count(*) FROM "_realtimeChannels"`).Row(&n); err != nil || n < 2 {
+		return
+	}
+	app.Logger().Warn("burrowDB: several replicas share this database but files and backups are on each replica's "+
+		"local disk: uploads are visible on one replica only, a backup holds only its own replica's files and a restore "+
+		"replaces only the restoring replica's files. Enable S3-compatible storage.", "replicas", n)
 }

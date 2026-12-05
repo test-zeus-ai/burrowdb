@@ -287,8 +287,17 @@ func NewBaseAppForTest(config BaseAppConfig) (*BaseApp, func()) {
 	var testAuxDB = "pb_test_" + randomStr + "_auxiliary_db"
 	var testDataDB = "pb_test_" + randomStr + "_data_db"
 
+	// burrowDB: the throwaway test server from scripts/pg-test unless PB_TEST_POSTGRES_ADMIN_URL / PB_TEST_POSTGRES_URL say otherwise
+	adminURL := os.Getenv("PB_TEST_POSTGRES_ADMIN_URL")
+	if adminURL == "" {
+		adminURL = "postgres://user:pass@localhost:5432/postgres?sslmode=disable"
+	}
+	testURL := os.Getenv("PB_TEST_POSTGRES_URL")
+	if testURL == "" {
+		testURL = adminURL
+	}
 	adminExec := func(stmt string) {
-		db, err := sql.Open("pgx", "postgres://user:pass@localhost:5432/postgres?sslmode=disable")
+		db, err := sql.Open("pgx", adminURL)
 		if err != nil {
 			return
 		}
@@ -300,7 +309,7 @@ func NewBaseAppForTest(config BaseAppConfig) (*BaseApp, func()) {
 	adminExec(`CREATE DATABASE "` + testAuxDB + `"`)
 	adminExec(`CREATE DATABASE "` + testDataDB + `"`)
 
-	config.PostgresURL = "postgres://user:pass@localhost:5432/postgres?sslmode=disable"
+	config.PostgresURL = testURL
 	config.PostgresAuxDB = testAuxDB
 	config.PostgresDataDB = testDataDB
 
@@ -1361,6 +1370,7 @@ func (app *BaseApp) initDataDB() error {
 	concurrentDB.DB().SetMaxOpenConns(app.config.DataMaxOpenConns)
 	concurrentDB.DB().SetMaxIdleConns(app.config.DataMaxIdleConns)
 	concurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
+	app.Store().Set(dataMaxIdleConnsStoreKey, app.config.DataMaxIdleConns) // burrowDB: see ResetIdleDBConnections
 
 	/* SQLite:
 	nonconcurrentDB, err := app.config.DBConnect(app.config.PostgresDataDB)

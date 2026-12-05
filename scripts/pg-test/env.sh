@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Source this file: the environment the engine test suite runs with (see up.sh).
 export BURROW_TEST_PG_PORT="${BURROW_TEST_PG_PORT:-55433}" BURROW_TEST_PGB_PORT="${BURROW_TEST_PGB_PORT:-56433}"
 export POSTGRES_URL="postgres://user:pass@127.0.0.1:${BURROW_TEST_PGB_PORT}/postgres?sslmode=disable"

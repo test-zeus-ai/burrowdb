@@ -91,7 +91,7 @@ across pods, pod kills, rolling restarts and a database reboot. Section 15 lists
    settings and schema changes, rate limits, backups and files behave as one PocketBase, not N.
 4. **One command, everywhere.** `burrow up local | kind | k8s | aws | gcp | azure`.
 5. **Agent-ready.** A JSON-first CLI, an MCP server and agent skills, packaged as a Claude Code
-   plugin marketplace like Hearth.
+   plugin marketplace.
 6. **Track upstream.** Each PocketBase release lands in burrowDB within days, through a documented
    patch series.
 7. **Migrate in and out.** Move an existing SQLite PocketBase in with verification, and export back to
@@ -675,7 +675,7 @@ running them; ask before anything that costs money or deletes data.
 
 ## 19. Open questions
 
-1. Public launch timing and the public docs site (GitHub Pages like Hearth?).
+1. A hosted documentation site (for example GitHub Pages) next to the guides in `docs/guide`.
 2. Whether to offer P4/P6/P11/P13 upstream to PocketBase or fondoger (likely declined upstream:
    the maintainer has said PocketBase will stay SQLite-only).
 3. Who owns the GCP and Azure live tests once accounts exist.

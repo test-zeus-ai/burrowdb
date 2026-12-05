@@ -21,17 +21,22 @@ import (
 )
 
 func newMCPCmd() *cobra.Command {
-	var readOnly bool
+	var readOnly, allowSQL, allowSystem bool
 	var listen string
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Run the MCP server for agents (stdio by default, or streamable HTTP with --listen)",
 		Long: "Serves burrowDB tools over the Model Context Protocol. It uses the same server URL and token as the\n" +
 			"other commands (--url/--token, BURROW_URL/BURROW_TOKEN, or `burrow login`). Writes need confirm=true;\n" +
-			"--read-only leaves them out.",
+			"--read-only leaves them out.\n\n" +
+			"confirm=true is set by the agent itself, so it is not a security control: the real gate is your MCP host\n" +
+			"asking you before each tool call, and the token. Prefer a dedicated user token with only the API rules\n" +
+			"the agent needs over a superuser token. The raw SQL tool needs --allow-sql, and writes to system\n" +
+			"collections (_superusers and other names starting with \"_\") need --allow-system-collections.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := clientFromFlags()
-			srv := mcp.New(c, mcp.Options{ReadOnly: readOnly, Version: server.Version})
+			srv := mcp.New(c, mcp.Options{ReadOnly: readOnly, Version: server.Version,
+				AllowSQL: allowSQL, AllowSystemCollections: allowSystem})
 			cx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer cancel()
 			if listen == "" {
@@ -53,6 +58,8 @@ func newMCPCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&readOnly, "read-only", false, "only register tools that read")
+	cmd.Flags().BoolVar(&allowSQL, "allow-sql", false, "register the sql tool (any SQL through the superuser console; ignored with --read-only)")
+	cmd.Flags().BoolVar(&allowSystem, "allow-system-collections", false, "let write tools change system collections such as _superusers")
 	cmd.Flags().StringVar(&listen, "listen", "", "serve streamable HTTP on this address (e.g. 127.0.0.1:8765) instead of stdio")
 	return cmd
 }
@@ -97,8 +104,15 @@ func newSkillsCmd() *cobra.Command {
 					continue
 				}
 				dst := filepath.Join(dir, name)
-				if _, err := os.Stat(dst); err == nil && !force {
-					return usageError{dst + " exists: pass --force to replace it"}
+				if _, err := os.Lstat(dst); err == nil {
+					if !force {
+						return usageError{dst + " exists: pass --force to replace it"}
+					}
+					// Replace, not overlay: remove the old skill first. RemoveAll removes a
+					// symlink itself and never follows it.
+					if err := os.RemoveAll(dst); err != nil {
+						return err
+					}
 				}
 				if err := copyEmbedded(burrowdb.Skills, "skills/"+name, dst); err != nil {
 					return err

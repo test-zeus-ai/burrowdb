@@ -48,13 +48,21 @@ func ExitCode(err error) int {
 			return ExitConflict
 		case api.Status == 400:
 			return ExitBadInput
-		case api.Status >= 500:
+		case api.Status == 429 || api.Status >= 500:
 			return ExitUnavailable
 		}
 	}
 	var ue usageError
 	if errors.As(err, &ue) {
 		return ExitUsage
+	}
+	var pe *client.PathError
+	if errors.As(err, &pe) {
+		return ExitUsage
+	}
+	var ee exitError
+	if errors.As(err, &ee) {
+		return ee.code
 	}
 	if strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
 		return ExitUnavailable
@@ -65,6 +73,54 @@ func ExitCode(err error) int {
 type usageError struct{ msg string }
 
 func (u usageError) Error() string { return u.msg }
+
+// exitError carries an explicit exit code (for example doctor reporting a server that is not ready).
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
+
+// cobraUsagePrefixes are the starts of the errors cobra and pflag return for bad command lines.
+var cobraUsagePrefixes = []string{
+	"unknown command", "unknown flag", "unknown shorthand flag", "flag needs an argument",
+	"invalid argument", "bad flag syntax", "required flag", "accepts ", "requires at least",
+	"requires at most", "requires exactly", "received ", "if any flags in the group",
+}
+
+// asUsage turns cobra's command-line errors into usageError so they exit with ExitUsage.
+func asUsage(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ue usageError
+	if errors.As(err, &ue) {
+		return err
+	}
+	for _, p := range cobraUsagePrefixes {
+		if strings.HasPrefix(err.Error(), p) {
+			return usageError{err.Error()}
+		}
+	}
+	return err
+}
+
+// wrapArgs makes every command's positional-argument validation return usageError.
+func wrapArgs(c *cobra.Command) {
+	if c.Args != nil {
+		orig := c.Args
+		c.Args = func(cmd *cobra.Command, args []string) error {
+			if err := orig(cmd, args); err != nil {
+				return usageError{err.Error()}
+			}
+			return nil
+		}
+	}
+	for _, sub := range c.Commands() {
+		wrapArgs(sub)
+	}
+}
 
 // engineCommands are handed to the PocketBase engine unchanged.
 var engineCommands = map[string]string{
@@ -82,7 +138,7 @@ func Execute(args []string) error {
 	}
 	root := newRoot()
 	root.SetArgs(args)
-	return root.Execute()
+	return asUsage(root.Execute())
 }
 
 func newRoot() *cobra.Command {
@@ -116,6 +172,8 @@ func newRoot() *cobra.Command {
 		newUpCmd(), newDownCmd(), newMCPCmd(), newSkillsCmd(),
 		newMigrateFromPocketBaseCmd(), newExportToSQLiteCmd(), newAPICmd(),
 	)
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err.Error()} })
+	wrapArgs(root)
 	return root
 }
 

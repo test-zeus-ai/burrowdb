@@ -27,9 +27,10 @@ Connect to PostgreSQL through pgx instead of opening SQLite files.
 | File | Change |
 | --- | --- |
 | `core/base.go` | Config gains the PostgreSQL URLs (pooled and direct) and the data and logs database names; pool sizes; `PB_RUN_SYSTEM_MIGRATIONS` gate; test app constructor for PostgreSQL |
-| `core/db_connect.go` | `PostgresDBConnectFunc`; exec mode `cache_describe` by default (safe with pgbouncer transaction pooling); `CREATE DATABASE` with C collation from `template0` when allowed (`PB_ALLOW_CREATE_DATABASE`) |
+| `core/db_connect.go` | `PostgresDBConnectFunc`; exec mode `cache_describe` by default (safe with pgbouncer transaction pooling); `CREATE DATABASE` with C collation from `template0` when allowed (`PB_ALLOW_CREATE_DATABASE`, off for `false`, `0`, `no`, `off`); connection errors redacted |
+| `core/db_url_redact.go` (new) | `RedactDBURL`, `RedactDBError`: hide the password of a connection string in anything printed |
 | `core/db.go`, `core/app.go` | UUIDv7 ids; app interface additions for the above |
-| `pocketbase.go` | Flags and environment defaults for the PostgreSQL settings, `PB_DATA_DIR`, `PB_REALTIME_BRIDGE` |
+| `pocketbase.go` | Flags and environment defaults for the PostgreSQL settings, `PB_DATA_DIR`, `PB_REALTIME_BRIDGE`; the URL flags default to empty so `--help` never prints a password, and the fallback URL carries no credentials |
 | `go.mod`, `go.sum` | pgx |
 
 ## 2. Dialect and DDL
@@ -38,9 +39,9 @@ Generate PostgreSQL DDL and SQL where PocketBase writes SQLite.
 
 | File | Change |
 | --- | --- |
-| `core/db_table.go`, `core/collection_record_table_sync.go`, `core/collection_model.go`, `core/collection_import.go`, `core/collection_query.go`, `core/collection_validate.go` | Table, column and index DDL for PostgreSQL; catalog queries |
+| `core/db_table.go`, `core/collection_record_table_sync.go`, `core/collection_model.go`, `core/collection_import.go`, `core/collection_query.go`, `core/collection_validate.go` | Table, column and index DDL for PostgreSQL; catalog queries; collection and index names limited to 63 bytes (`PostgresMaxIdentifierLength`) |
 | `core/view.go`, `tools/sort/topological_sort.go` (new) | View column inference on PostgreSQL; recreate dependent views in order |
-| `core/field.go`, `core/field_autodate.go`, `core/field_date.go`, `core/field_file.go`, `core/field_geo_point.go`, `core/field_json.go`, `core/field_relation.go`, `core/field_select.go`, `core/field_text.go` | Column types: `TIMESTAMP`, `JSONB`, `BOOLEAN`, nullable autodate; reserved words |
+| `core/field.go` (field names limited to 63 bytes), `core/field_autodate.go`, `core/field_date.go`, `core/field_file.go`, `core/field_geo_point.go`, `core/field_json.go`, `core/field_relation.go`, `core/field_select.go`, `core/field_text.go` | Column types: `TIMESTAMP`, `JSONB`, `BOOLEAN`, nullable autodate; reserved words |
 | `core/migrations_runner.go` | `BIGINT` timestamps in the migrations table |
 | `core/log_query.go`, `core/record_model.go`, `core/record_query_expand.go` | Queries that used SQLite-only syntax |
 | `core/validators/db.go` | Unique-violation detection from PostgreSQL error `23505` |
@@ -75,7 +76,7 @@ Answer 503 instead of 500 when PostgreSQL or pgbouncer is unreachable.
 
 | File | Change |
 | --- | --- |
-| `tools/router/db_unavailable.go` (new), `tools/router/error.go` | Classify connection errors and answer 503 |
+| `tools/router/db_unavailable.go` (new), `tools/router/error.go` | Classify connection errors and answer 503; the message says reads can be retried and a write should be checked first |
 | `apis/read_retry.go` (new) | Retry record list and view reads within `PB_READ_RETRY_BUDGET` (default 3 s) |
 | `apis/middlewares.go` | Log the status actually sent |
 | `../dbx/conn_lost.go` (new) | `ConnectionLostError` (SQLSTATE `08006`) for a connection lost mid-query |
@@ -86,7 +87,7 @@ Answer 503 instead of 500 when PostgreSQL or pgbouncer is unreachable.
 | --- | --- |
 | `../dbx/query.go` | Rewrite backtick-quoted identifiers to double quotes on pgx; retry once, outside transactions, when a cached statement description is stale after a schema change |
 | `../dbx/model_query.go` | String primary keys read back through `RETURNING` |
-| `core/db_reset_postgres.go` (new) | Reset idle pooled connections after a collection change |
+| `core/db_reset_postgres.go` (new) | Reset idle pooled connections after a collection change, restoring the configured idle limit; `IsPostgresApp` and `ResetIdleDBConnections` work through any `App` wrapper |
 
 ## 7. Realtime bridge
 
@@ -94,7 +95,7 @@ Deliver realtime events to subscribers on every replica, not only the one that h
 
 | File | Change |
 | --- | --- |
-| `apis/realtime_bridge.go`, `apis/realtime_bridge_delivery.go`, `apis/realtime_bridgedclient.go` (new) | `LISTEN`/`NOTIFY` bridge with the `_realtimeChannels`, `_realtimeClients` and `_realtimeOverflow` tables; heartbeat 5 s, channel valid 20 s; payloads over 7,000 bytes go through the overflow table; 5 ms batching; cluster reloads on collection and settings changes |
+| `apis/realtime_bridge.go`, `apis/realtime_bridge_delivery.go`, `apis/realtime_bridgedclient.go` (new) | `LISTEN`/`NOTIFY` bridge with the `_realtimeChannels`, `_realtimeClients` and `_realtimeOverflow` tables; heartbeat 5 s, channel valid 20 s; payloads over 7,000 bytes go through the overflow table; 5 ms batching; cluster reloads on collection and settings changes; channel ids at most 48 bytes (long hostnames hashed); a subscription JSON may contain `|`; after a LISTEN reconnect the replica closes its local SSE connections so clients refetch |
 | `apis/realtime.go` | Hook the bridge into subscribe and broadcast |
 | `tools/subscriptions/client.go` | Stable client ids and raw subscription access for the bridge |
 
@@ -114,9 +115,10 @@ Deliver realtime events to subscribers on every replica, not only the one that h
 
 | File | Change |
 | --- | --- |
-| `core/backup_postgres.go` (new) | Backup zip with `pg_dump` archives of both databases plus local files; restore into new databases and swap names; cluster-wide advisory lock; `BURROW_PG_DUMP`, `BURROW_PG_RESTORE`, `BURROW_RESTORE_DROP_PREVIOUS` |
-| `core/backup_create.go`, `core/backup_restore.go` | Use the PostgreSQL path |
+| `core/backup_postgres.go` (new) | Backup zip with `pg_dump` archives of both databases plus local files; restore into new databases and swap names (a failed swap puts the original name back); cluster-wide advisory lock; password in `PGPASSWORD`, never on the command line; `BURROW_PG_DUMP`, `BURROW_PG_RESTORE`, `BURROW_RESTORE_DROP_PREVIOUS` |
+| `core/backup_create.go`, `core/backup_restore.go` | Use the PostgreSQL path; backup zips (0600) and temporary directories (0700) are owner-only |
 | `apis/base.go` | The backups API and the superuser SQL console run on PostgreSQL |
+| `apis/sql.go`, `apis/sql_guard.go` (new) | SQL console guards on PostgreSQL: `BURROW_SQL_CONSOLE=off\|readonly\|readwrite`, every statement in a transaction (reads `READ ONLY`), `SET LOCAL statement_timeout` (`BURROW_SQL_CONSOLE_TIMEOUT`), a deny-list for server file, process and role access, no session-level `SET` |
 
 ## 11. Tests
 

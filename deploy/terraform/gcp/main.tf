@@ -25,8 +25,13 @@ variable "name" {
   default = "burrowdb"
 }
 variable "image" {
-  type    = string
-  default = "ghcr.io/test-zeus-ai/burrowdb:latest"
+  description = "Image reference: repo:tag, repo@sha256:digest or repo:tag@sha256:digest (registry ports are fine)."
+  type        = string
+  default     = "ghcr.io/test-zeus-ai/burrowdb:0.1.0"
+  validation {
+    condition     = can(regex("^[^@\\s]+?(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$", var.image))
+    error_message = "image must look like registry/repo[:tag][@sha256:digest]."
+  }
 }
 variable "api_replicas" {
   type    = number
@@ -45,14 +50,46 @@ variable "db_tier" {
   default = "db-custom-2-7680"
 }
 
+variable "public_lb" {
+  description = "Expose the API on an internet-facing load balancer (plain HTTP on port 80). Off: an internal load balancer reachable only inside the VPC. Put TLS in front (an Ingress) before serving real users."
+  type        = bool
+  default     = false
+}
+variable "lb_source_ranges" {
+  description = "Client CIDRs allowed to reach the load balancer. Required when public_lb is true (use [\"0.0.0.0/0\"] only on purpose)."
+  type        = list(string)
+  default     = []
+}
+variable "api_allowed_cidrs" {
+  description = "CIDRs allowed to reach the Kubernetes API endpoint (Terraform and kubectl run from here). Narrow it to your own addresses."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+variable "deletion_protection" {
+  description = "Protect the GKE cluster and the Cloud SQL instance from deletion. Set false (and apply) before `burrow down gcp`."
+  type        = bool
+  default     = true
+}
+variable "force_destroy_bucket" {
+  description = "Let `terraform destroy` delete the files bucket with every file and backup in it."
+  type        = bool
+  default     = false
+}
+
 provider "google" {
   project = var.project
   region  = var.region
 }
 
 locals {
-  image_repo = split(":", var.image)[0]
-  image_tag  = try(split(":", var.image)[1], "latest")
+  # repo[:tag][@digest]; a ":" before the last "/" is a registry port, not a tag.
+  image_parts = regex("^(?P<repo>[^@]+?)(?::(?P<tag>[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}))?(?:@(?P<digest>sha256:[a-f0-9]{64}))?$", var.image)
+  image = {
+    repository = local.image_parts.repo
+    tag        = local.image_parts.tag == null ? "latest" : local.image_parts.tag
+    digest     = local.image_parts.digest == null ? "" : local.image_parts.digest
+  }
+  lb_annotations = var.public_lb ? {} : { "networking.gke.io/load-balancer-type" = "Internal" }
 }
 
 resource "google_project_service" "apis" {
@@ -95,10 +132,25 @@ resource "google_container_cluster" "gke" {
   enable_autopilot    = true
   network             = google_compute_network.vpc.id
   subnetwork          = google_compute_subnetwork.nodes.id
-  deletion_protection = true
-  depends_on          = [google_project_service.apis]
+  deletion_protection = var.deletion_protection
+  master_authorized_networks_config {
+    dynamic "cidr_blocks" {
+      for_each = var.api_allowed_cidrs
+      content {
+        cidr_block   = cidr_blocks.value
+        display_name = "allowed-${cidr_blocks.key}"
+      }
+    }
+  }
+  depends_on = [google_project_service.apis]
 }
 
+# The built-in user burrow_admin (cloudsqlsuperuser) is used only by the chart's db-bootstrap init container to create
+# the app role "burrow" (LOGIN CREATEDB, not a superuser) and its databases; burrowDB always connects as "burrow".
+resource "random_password" "db_admin" {
+  length  = 32
+  special = false
+}
 resource "random_password" "db" {
   length  = 32
   special = false
@@ -108,7 +160,7 @@ resource "google_sql_database_instance" "pg" {
   name                = var.name
   database_version    = "POSTGRES_17"
   region              = var.region
-  deletion_protection = true
+  deletion_protection = var.deletion_protection
   depends_on          = [google_service_networking_connection.sql]
   settings {
     tier              = var.db_tier
@@ -127,13 +179,22 @@ resource "google_sql_database_instance" "pg" {
       name  = "max_connections"
       value = "400"
     }
+    # Same tuning as the AWS and Azure modules (docs/guide/kubernetes.md).
+    database_flags {
+      name  = "jit"
+      value = "off"
+    }
+    database_flags {
+      name  = "idle_in_transaction_session_timeout"
+      value = "60000"
+    }
   }
 }
 
-resource "google_sql_user" "burrow" {
-  name     = "burrow"
+resource "google_sql_user" "admin" {
+  name     = "burrow_admin"
   instance = google_sql_database_instance.pg.name
-  password = random_password.db.result
+  password = random_password.db_admin.result
 }
 
 resource "google_storage_bucket" "files" {
@@ -141,10 +202,22 @@ resource "google_storage_bucket" "files" {
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
+  force_destroy               = var.force_destroy_bucket
+  versioning {
+    enabled = true
+  }
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 30
+    }
+    action {
+      type = "Delete"
+    }
+  }
 }
 
 resource "google_service_account" "s3" {
-  account_id   = "${var.name}-files"
+  account_id   = "${trimsuffix(substr(var.name, 0, 23), "-")}-files" # service account ids are at most 30 characters
   display_name = "burrowDB file storage"
 }
 
@@ -169,21 +242,37 @@ provider "helm" {
 }
 
 resource "helm_release" "burrowdb" {
+  lifecycle {
+    precondition {
+      condition     = !var.public_lb || length(var.lb_source_ranges) > 0
+      error_message = "public_lb = true needs lb_source_ranges (the client CIDRs allowed in)."
+    }
+  }
+
   name             = "burrowdb"
   namespace        = "burrowdb"
   create_namespace = true
   chart            = "${path.module}/chart"
   wait             = true
   timeout          = 900
-  depends_on       = [google_sql_user.burrow, google_storage_bucket_iam_member.s3]
+  depends_on       = [google_sql_user.admin, google_storage_bucket_iam_member.s3]
 
   values = [yamlencode({
-    image     = { repository = local.image_repo, tag = local.image_tag }
+    image     = local.image
     api       = { replicas = var.api_replicas }
     appURL    = var.app_url
     superuser = { email = var.superuser_email }
-    service   = { type = "LoadBalancer" }
-    postgres  = { host = google_sql_database_instance.pg.private_ip_address, password = random_password.db.result, sslmode = "require" }
+    service = {
+      type                     = "LoadBalancer"
+      annotations              = local.lb_annotations
+      loadBalancerSourceRanges = var.lb_source_ranges
+    }
+    postgres = {
+      host     = google_sql_database_instance.pg.private_ip_address
+      password = random_password.db.result
+      sslmode  = "require"
+      admin    = { user = google_sql_user.admin.name, password = random_password.db_admin.result }
+    }
     pgbouncer = { replicas = 2 }
     s3 = {
       endpoint       = "https://storage.googleapis.com"

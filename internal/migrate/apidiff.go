@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -129,9 +128,9 @@ func cmdAPIDiff(o *options, a, b, user, pass string, sample, pages int) error {
 	expected := 0
 	record := func(coll, what, d string) {
 		// expected, documented differences: an empty autodate "created" is filled with the row's "updated"
-		// (-empty-autodate=updated), the diff user itself is created separately on each server, and signing in
+		// (only when the copy ran with -empty-autodate=updated, so pass the same flag to apidiff), the diff user itself is created separately on each server, and signing in
 		// to each server for the diff refreshes that user's auth origin (_authOrigins.updated) at its own moment
-		if strings.Contains(d, ".created ( != ") || (coll == "_superusers" && strings.Contains(d, ".created (")) ||
+		if (emptyAutodate == "updated" && strings.Contains(d, ".created ( != ")) || (coll == "_superusers" && strings.Contains(d, ".created (")) ||
 			(coll == "_authOrigins" && strings.Contains(d, ".updated (")) {
 			expected++
 			return
@@ -194,7 +193,7 @@ func cmdAPIDiff(o *options, a, b, user, pass string, sample, pages int) error {
 		fmt.Println("  DIFF", d)
 	}
 	if o.report != "" {
-		_ = os.WriteFile(o.report, []byte(jsonOf(map[string]any{"compared": compared, "differences": details})), 0o644)
+		_ = writeReport(o.report, []byte(jsonOf(map[string]any{"compared": compared, "differences": details})))
 	}
 	if diffs > 0 || errs > 0 {
 		return fmt.Errorf("apidiff found %d differences and %d errors", diffs, errs)
@@ -203,7 +202,11 @@ func cmdAPIDiff(o *options, a, b, user, pass string, sample, pages int) error {
 	return nil
 }
 
-func cmdAll(o *options, auxDB string) error {
+func cmdAll(o *options, auxDB, tier string) error {
+	fullMax, orphans := 200_000, false
+	if tier == "full" {
+		fullMax, orphans = int(^uint(0)>>1), true
+	}
 	base := o.report
 	for _, step := range []struct {
 		name string
@@ -212,7 +215,7 @@ func cmdAll(o *options, auxDB string) error {
 		{"schema", func() error { return cmdSchema(o, auxDB, false) }},
 		{"copy", func() error { return cmdCopy(o) }},
 		{"indexes", func() error { return cmdIndexes(o, auxDB) }},
-		{"verify", func() error { return cmdVerify(o, 200_000, 10, false) }},
+		{"verify", func() error { return cmdVerify(o, fullMax, 10, orphans) }},
 	} {
 		t := time.Now()
 		if base != "" {

@@ -144,7 +144,7 @@ func testDefaultFieldNameValidation(t *testing.T, fieldType string) {
 			"invalid length",
 			func() core.Field {
 				f := core.Fields[fieldType]()
-				f.SetName(strings.Repeat("a", 101))
+				f.SetName(strings.Repeat("a", 64)) // burrowDB: PostgreSQL identifier limit (SQLite: 101)
 				return f
 			},
 			true,
@@ -153,7 +153,7 @@ func testDefaultFieldNameValidation(t *testing.T, fieldType string) {
 			"valid length",
 			func() core.Field {
 				f := core.Fields[fieldType]()
-				f.SetName(strings.Repeat("a", 100))
+				f.SetName(strings.Repeat("a", 63)) // burrowDB: PostgreSQL identifier limit (SQLite: 100)
 				return f
 			},
 			false,

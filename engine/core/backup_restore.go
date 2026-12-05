@@ -70,7 +70,7 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 		// make sure that the special temp directory exists
 		// note: it needs to be inside the current pb_data to avoid "cross-device link" errors
 		localTempDir := filepath.Join(e.App.DataDir(), LocalTempDirName)
-		if err := os.MkdirAll(localTempDir, os.ModePerm); err != nil {
+		if err := os.MkdirAll(localTempDir, 0o700); err != nil { // burrowDB: owner-only (extracted backups)
 			return fmt.Errorf("failed to create a temp dir: %w", err)
 		}
 

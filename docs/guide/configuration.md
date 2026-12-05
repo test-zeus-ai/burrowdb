@@ -11,11 +11,11 @@ Durations are Go durations: `500ms`, `3s`, `25s`, `1m`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BURROW_POSTGRES_URL` | `postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable` | The pooled connection for ordinary queries, usually pgbouncer in transaction mode. The path (database name) is replaced by `BURROW_DATA_DB` or `BURROW_AUX_DB`. |
+| `BURROW_POSTGRES_URL` | `postgres://user:pass@127.0.0.1:5432/postgres?sslmode=disable` | The pooled connection for ordinary queries. Connect as an ordinary role with `LOGIN CREATEDB` that owns the databases, never a superuser: the dashboard's SQL console and backup restore run with its rights, usually pgbouncer in transaction mode. The path (database name) is replaced by `BURROW_DATA_DB` or `BURROW_AUX_DB`. |
 | `BURROW_POSTGRES_DIRECT_URL` | the pooled URL | A connection that bypasses the pooler, for `LISTEN` (realtime bridge), the migrate step, `CREATE DATABASE`, backups and restores. Required whenever `BURROW_POSTGRES_URL` points at a transaction pooler. |
 | `BURROW_DATA_DB` | `burrow_data` | Data database: collections, records, settings. |
 | `BURROW_AUX_DB` | `burrow_aux` | Auxiliary database: request and app logs. |
-| `BURROW_ALLOW_CREATE_DATABASE` | creation allowed | `false` stops a process from creating a missing database, so a typo in a database name fails instead of starting on an empty one. The Helm chart sets it only on the migrate step (`postgres.createDatabases`). |
+| `BURROW_ALLOW_CREATE_DATABASE` | creation allowed | `false` stops a process from creating a missing database, so a typo in a database name fails instead of starting on an empty one. The Helm chart and the Compose stack set it to `false` on API and worker processes; only the migrate step may create databases (`postgres.createDatabases`). `0`, `no` and `off` also turn it off. |
 | `BURROW_ENCRYPTION_KEY` | none | 32 characters. Encrypts the stored settings (which hold the SMTP and S3 secrets) at rest. **Must be the same on every replica.** Changing it later makes stored settings unreadable. |
 
 The URLs accept the usual libpq parameters (`sslmode=require`, `sslmode=verify-full`, ...). Unless the
@@ -30,7 +30,7 @@ the migrate step uses `describe_exec` on the direct URL.
 | `BURROW_RUN_MIGRATIONS` | `true` for `all`, `false` for `api` and `worker` | Whether `burrow serve` applies migrations at start. In a cluster, leave it to `burrow migrate`. |
 | `BURROW_REALTIME_BRIDGE` | `true` | Realtime fan-out and cache reloads across replicas over `LISTEN`/`NOTIFY`. Turn off only for a single process. |
 | `BURROW_READ_RETRY_BUDGET` | `3s` | How long a record list or view read keeps retrying while the database is unavailable before answering 503. `0s` for none. Keep it under pgbouncer's `query_wait_timeout`. |
-| `BURROW_SHUTDOWN_TIMEOUT` | `1s` (PocketBase's) | How long the HTTP server waits for in-flight requests and SSE streams after SIGTERM. Raise it (for example `25s`) behind rolling updates, and keep it below the pod's termination grace period. |
+| `BURROW_SHUTDOWN_TIMEOUT` | `1s` (PocketBase's) | How long the HTTP server waits for in-flight requests and SSE streams after SIGTERM. Raise it behind rolling updates, and keep it below the pod's termination grace period. The Helm chart sets `30s` (`api.shutdownTimeout`), the Compose stack `25s`. |
 | `BURROW_DRAIN_FILE` | `/tmp/burrow-drain` | While this file exists, `/readyz` answers 503 `draining`, so the load balancer stops sending traffic. |
 | `BURROW_DATA_DIR` | `./pb_data` (`/data` in the image) | PocketBase's data directory: local files when S3 is off, temporary files. |
 | `BURROW_HOOKS_DIR` | `<data dir>/../pb_hooks` (`/pb_hooks` in the image) | JS hooks (`*.pb.js`). |
@@ -153,7 +153,7 @@ variables.
 | `BURROW_IMAGE` | Image for the migrate step, API replicas and worker |
 | `BURROW_PORT` | Port of the nginx edge on 127.0.0.1 (default 8090) |
 | `BURROW_API_REPLICAS` | API replicas |
-| `POSTGRES_PASSWORD` | Password of the `burrow` PostgreSQL user (generated) |
+| `POSTGRES_PASSWORD` | Password of the `burrow` PostgreSQL role (generated). `burrow` has `LOGIN CREATEDB` and is not a superuser; the bootstrap superuser `postgres` has no password and is reachable only with `docker compose -p burrowdb exec postgres psql -U postgres` |
 | `BURROW_ENCRYPTION_KEY` | Settings encryption key (generated) |
 | `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | MinIO credentials (password generated) |
 | `BURROW_SUPERUSER_EMAIL`, `BURROW_SUPERUSER_PASSWORD` | The first superuser (password generated) |
@@ -166,36 +166,46 @@ The chart is in `charts/burrowdb`. The full list, with comments, is
 
 | Value | Default | Meaning |
 | --- | --- | --- |
-| `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/test-zeus-ai/burrowdb`, chart appVersion, `IfNotPresent` | The image |
+| `image.repository`, `image.tag`, `image.digest`, `image.pullPolicy` | `ghcr.io/test-zeus-ai/burrowdb`, chart appVersion, -, `Always` for `latest` else `IfNotPresent` | The image; a digest wins over the tag |
+| `secrets.mode` | `generate` | `generate`: generate missing secrets once and keep them across `helm upgrade`. `explicit`: generate nothing, fail unless every needed secret is given (Argo CD, Flux, `helm template`) |
 | `api.replicas` | `2` | API replicas (`burrow up --replicas` sets it) |
 | `api.autoscaling.*` | off; 2 to 10 at 70% CPU | HorizontalPodAutoscaler for the API |
 | `api.podDisruptionBudget` | `minAvailable: 1` | PDB for the API |
 | `api.preStopSleepSeconds` | `10` | Seconds a stopping API pod keeps serving before SIGTERM, so the Service drops it first |
+| `api.shutdownTimeout` | `30s` | `BURROW_SHUTDOWN_TIMEOUT` for API and worker pods: time to finish in-flight requests and streams |
 | `api.terminationGracePeriodSeconds` | `45` | Grace period of API pods |
+| `topologySpread` | `true` | Spread API, worker and pgbouncer replicas over nodes and zones (soft) |
 | `worker.replicas` | `1` | Cron workers |
 | `api.resources`, `worker.resources` | small requests | Resources |
 | `service.type`, `service.port` | `ClusterIP`, `80` | The API Service |
+| `service.annotations`, `.loadBalancerSourceRanges`, `.loadBalancerClass`, `.externalTrafficPolicy` | empty | Load balancer options: internal-LB annotations, the client ranges allowed in |
 | `ingress.enabled`, `.className`, `.host`, `.tls`, `.annotations` | off | Ingress for the API |
-| `postgres.host`, `.port`, `.user`, `.sslmode` | -, `5432`, `burrow`, `require` | External PostgreSQL |
+| `postgres.host`, `.port`, `.user`, `.sslmode` | -, `5432`, `burrow`, `require` | External PostgreSQL. `user` is the app role: `LOGIN CREATEDB`, never a superuser |
+| `postgres.admin.user`, `.password` / `.existingSecret`, `.database` | -, -, `postgres` | Admin login used by the `db-bootstrap` init container to create the app role and databases (key `postgres-admin-password`) |
 | `postgres.password` / `postgres.existingSecret` | generated / - | Password, or a Secret with key `postgres-password`. Must be URL-safe |
 | `postgres.dataDB`, `postgres.auxDB` | `burrow_data`, `burrow_aux` | Database names |
-| `postgres.createDatabases` | `true` | Let the migrate step create missing databases |
-| `postgres.bundled.enabled` | `false` | In-cluster PostgreSQL 17 (tests and kind only) |
-| `pgbouncer.enabled`, `.replicas` | `true`, `2` | pgbouncer StatefulSet in transaction mode |
+| `postgres.createDatabases` | `true` | Let the migrate step create missing databases (API and worker pods never do) |
+| `postgres.bundled.enabled` | `false` | In-cluster PostgreSQL 17 (tests and kind only); superuser `postgres`, app role created by `db-bootstrap` |
+| `pgbouncer.enabled`, `.replicas`, `.podDisruptionBudget` | `true`, `2`, `minAvailable: 1` | pgbouncer StatefulSet in transaction mode; the PDB applies with two or more |
 | `pgbouncer.defaultPoolSize`, `.maxDbConnections`, `.maxClientConn` | `20`, `80`, `2000` | Pool sizes; keep replicas x `maxDbConnections` under PostgreSQL's `max_connections` |
 | `s3.endpoint`, `.bucket`, `.region`, `.forcePathStyle` | -, -, `us-east-1`, `false` | File storage |
 | `s3.accessKey`, `s3.secret` / `s3.existingSecret` | - | Credentials, or a Secret with keys `s3-access-key`, `s3-secret` |
-| `s3.bundled.enabled` | `false` | In-cluster MinIO (tests, kind, and the Azure module) |
-| `backups.cron`, `.maxKeep`, `.bucket` | `0 3 * * *`, `7`, `s3.bucket` | Scheduled backups and their bucket |
+| `s3.bundled.enabled` | `false` | In-cluster single-disk MinIO (tests, kind, and the dev-grade Azure module) |
+| `backups.cron`, `.maxKeep`, `.bucket` | `0 3 * * *`, `7`, `s3.bucket` | Scheduled backups and their bucket; scheduled only when S3 is configured |
 | `smtp.host`, `.port`, `.username`, `.tls`, `.password` / `.existingSecret` | - | Mail |
 | `appName`, `appURL`, `senderAddress`, `senderName` | - | Application settings |
 | `superuser.email`, `.password` / `.existingSecret` | - / generated | First superuser |
-| `encryptionKey` | generated | Settings encryption key |
+| `encryptionKey` / `encryptionKeyExistingSecret` | generated / - | Settings encryption key (32 characters), or a Secret with key `encryption-key`. Never change it once set |
 | `hooks`, `migrations` | `{}` | JS hooks and migrations by file name, mounted at `/pb_hooks` and `/pb_migrations` |
 | `readRetryBudget` | `3s` | `BURROW_READ_RETRY_BUDGET` |
-| `extraEnv` | `[]` | More environment variables for every burrow container (for example `BURROW_SHUTDOWN_TIMEOUT`) |
-| `serviceAccount.create`, `.annotations` | `true`, `{}` | Service account |
+| `extraEnv` | `[]` | More environment variables for every burrow container |
+| `serviceAccount.create`, `.annotations` | `true`, `{}` | Service account (the engine's S3 client uses static keys; IRSA and workload identity are not supported yet) |
+| `tests.image` | `busybox` | Image of the `helm test` pod |
 | `imagePullSecrets`, `podAnnotations`, `nodeSelector`, `tolerations`, `affinity` | empty | Scheduling |
 
-Generated values (database password, encryption key, superuser password, MinIO keys) live in the
-release's Secret, which has `helm.sh/resource-policy: keep` and is reused on every upgrade.
+Generated values (database passwords, encryption key, superuser password, MinIO keys) live in the
+release's Secret, which has `helm.sh/resource-policy: keep` and is reused on every `helm upgrade`.
+That reuse depends on Helm reading the live Secret, which `helm template`, Argo CD and Flux cannot do:
+with those, set `secrets.mode: explicit` and give every secret yourself, ideally as existing Secrets
+(see [Kubernetes](kubernetes.md#secrets-helm-upgrade-and-gitops)). The values file is validated
+against `values.schema.json`, so a misspelt key fails the install.

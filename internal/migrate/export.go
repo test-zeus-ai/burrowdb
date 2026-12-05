@@ -12,10 +12,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// cmdExport is the rollback path (design 8.5, P4): Postgres -> SQLite. The SQLite schema is reproduced from a template
+// cmdExport is the rollback path: Postgres -> SQLite. The SQLite schema is reproduced from a template
 // file (normally the original source, whose DDL is exactly what the old build expects), the rows come from Postgres
 // converted back to the SQLite storage conventions (bool 0/1, dates as text 'YYYY-MM-DD HH:MM:SS.sssZ', NULL date as ”,
 // JSON as text).
+//
+// Postgres is read inside one REPEATABLE READ READ ONLY transaction, so every table comes from the same snapshot even
+// if writes continue (stop writes first anyway: rows written after the snapshot are not in the file). The file is
+// written as OUT.part and renamed to OUT only when the export succeeded, so a failed run leaves no half-written OUT.
 func cmdExport(o *options, out, template string) error {
 	ctx := context.Background()
 	if out == "" || template == "" {
@@ -23,6 +27,10 @@ func cmdExport(o *options, out, template string) error {
 	}
 	if _, err := os.Stat(out); err == nil {
 		return fmt.Errorf("%s already exists", out)
+	}
+	part := out + ".part"
+	if err := os.Remove(part); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove the leftover %s: %w", part, err)
 	}
 	tpl, err := openSQLite(template, true)
 	if err != nil {
@@ -40,6 +48,10 @@ func cmdExport(o *options, out, template string) error {
 		return err
 	}
 	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
+		return fmt.Errorf("start the snapshot transaction: %w", err)
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), "ROLLBACK") }()
 	onlyPG, err := postgresOnlyTables(ctx, conn, templateTables)
 	if err != nil {
 		return err
@@ -52,11 +64,17 @@ func cmdExport(o *options, out, template string) error {
 	if err := refusePostgresOnlyColumnData(ctx, conn, tpl, templateTables); err != nil {
 		return err
 	}
-	dst, err := openSQLite(out, false)
+	dst, err := openSQLite(part, false)
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			dst.Close()
+			os.Remove(part)
+		}
+	}()
 	dst.SetMaxOpenConns(1)
 	for _, p := range []string{"PRAGMA journal_mode = OFF", "PRAGMA synchronous = OFF", "PRAGMA foreign_keys = OFF", "PRAGMA locking_mode = EXCLUSIVE"} {
 		if _, err := dst.ExecContext(ctx, p); err != nil {
@@ -132,6 +150,18 @@ func cmdExport(o *options, out, template string) error {
 	}
 	if failedIdx > 0 {
 		return fmt.Errorf("%d index definitions could not be created on the exported file", failedIdx)
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", part, err)
+	}
+	committed = true
+	if _, err := os.Stat(out); err == nil {
+		os.Remove(part)
+		return fmt.Errorf("%s appeared while exporting; the export was discarded", out)
+	}
+	if err := os.Rename(part, out); err != nil {
+		os.Remove(part)
+		return err
 	}
 	return nil
 }

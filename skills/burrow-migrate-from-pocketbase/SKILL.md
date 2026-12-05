@@ -41,8 +41,10 @@ export PG="$BURROW_POSTGRES_DIRECT_URL"
 burrow migrate-from-pocketbase all -sqlite /backup/snap/data.db -pg-url "$PG" -data-db burrow_data -report report.json
 ```
 
-`all` = schema, copy, indexes, verify. `copy` is resumable (`-resume`) if interrupted. Run the steps
-one by one for large databases (`-parallel N`, `-batch N`).
+`all` = schema, copy, indexes, verify (`-verify-tier full` checks every row). `copy` continues from its
+saved state when re-run after an interruption. Run the steps one by one for large databases
+(`-parallel N`, `-batch N`). The steps refuse a source whose `data.db-wal` is not empty: stop PocketBase
+first so the snapshot is consistent. Keep the Postgres password in `PGPASSWORD` rather than in `-pg-url`.
 
 Files:
 
@@ -56,7 +58,7 @@ Files:
 ```bash
 # old PocketBase back up read-only on the snapshot, burrowDB on the migrated data
 burrow migrate-from-pocketbase apidiff -sqlite /backup/snap/data.db \
-  -a http://old-pocketbase:8090 -b https://new-burrowdb -user ADMIN_EMAIL -pass "$ADMIN_PASSWORD" -sample 100 -pages 5
+  -a http://old-pocketbase:8090 -b https://new-burrowdb -user ADMIN_EMAIL -sample 100 -pages 5   # password from BURROW_PASSWORD
 ```
 
 Then by hand: a superuser and a regular user can log in (password hashes are copied), a view

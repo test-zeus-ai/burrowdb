@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -50,6 +51,27 @@ func TestCollectionValidate(t *testing.T) {
 				"listRule", "viewRule", "createRule", "updateRule", "deleteRule",
 				"fields", // no default fields because the type is unknown
 			},
+		},
+		// burrowDB: PostgreSQL truncates identifiers to 63 bytes
+		{
+			name: "base with a 64 character name and index name",
+			collection: func(app core.App) (*core.Collection, error) {
+				c := core.NewBaseCollection(strings.Repeat("a", 64))
+				c.Fields.Add(&core.TextField{Name: "title"})
+				c.Indexes = []string{"create index " + strings.Repeat("i", 64) + " on x (title)"}
+				return c, nil
+			},
+			expectedErrors: []string{"name", "indexes"},
+		},
+		{
+			name: "base with a 63 character name and index name",
+			collection: func(app core.App) (*core.Collection, error) {
+				c := core.NewBaseCollection(strings.Repeat("a", 63))
+				c.Fields.Add(&core.TextField{Name: "title"})
+				c.Indexes = []string{"create index " + strings.Repeat("i", 63) + " on x (title)"}
+				return c, nil
+			},
+			expectedErrors: []string{},
 		},
 		{
 			name: "base with invalid fields",

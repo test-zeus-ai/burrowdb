@@ -49,7 +49,8 @@ build and test command.
 
 ## Make a change
 
-1. Fork the repository and create a branch from `main`.
+1. Fork the repository and create a branch from `dev`, the default branch. Pull requests target `dev`;
+   releases are cut from it.
 2. Keep the change focused: one fix or feature per pull request.
 3. Add or update tests. Unit tests sit next to the code. Behaviour that needs several replicas belongs
    in `test/e2e`.
@@ -67,8 +68,8 @@ build and test command.
   for example `fix(engine): ...`.
 - A pull request says what changed, why, and how you tested it. Link the issue it closes.
 - A maintainer reviews it. Changes to the engine patch series, the cluster model (roles, leases,
-  realtime bridge, migrations) or the release process need two approvals (see
-  [GOVERNANCE.md](GOVERNANCE.md)).
+  realtime bridge, migrations) or the release process get a second review once the project has more
+  than one listed maintainer (see [GOVERNANCE.md](GOVERNANCE.md)).
 
 ## Licensing of contributions
 
@@ -76,5 +77,6 @@ burrowDB is licensed under Apache-2.0. By sending a contribution you agree that 
 the same terms (section 5 of the license). Changes to `engine/` and `dbx/` are contributed under their
 MIT licenses, so they can go upstream.
 
-Contributions are signed off with the [Developer Certificate of Origin](https://developercertificate.org):
-add `Signed-off-by: Your Name <you@example.com>` to each commit (`git commit -s`).
+We encourage signing off commits with the [Developer Certificate of Origin](https://developercertificate.org)
+(`git commit -s` adds `Signed-off-by: Your Name <you@example.com>`). It is not checked or required
+today; if that changes, it will be enforced by a CI check and announced here first.

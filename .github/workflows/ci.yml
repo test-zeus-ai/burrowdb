@@ -8,13 +8,16 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned to full commit SHAs (the comment names the release); Dependabot keeps them current.
 jobs:
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -33,33 +36,57 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      KUBECONFORM_VERSION: v0.7.0
     steps:
-      - uses: actions/checkout@v5
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
       - name: helm lint
         run: |
-          helm lint charts/burrowdb -f charts/burrowdb/values-local.yaml
-          helm template t charts/burrowdb -f charts/burrowdb/values-local.yaml > /dev/null
-          helm template t charts/burrowdb --set postgres.host=db.example --set s3.bucket=b > /dev/null
-      - uses: hashicorp/setup-terraform@v3
-      - name: terraform validate
+          helm lint --strict charts/burrowdb -f charts/burrowdb/values-local.yaml
+          helm lint --strict charts/burrowdb --set postgres.host=db.example --set s3.bucket=b
+      - name: helm template and kubeconform
         run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar -xz kubeconform
+          c=charts/burrowdb
+          render() { helm template t "$c" "$@"; }
+          {
+            render -f $c/values-local.yaml
+            echo ---; render --set postgres.host=db.example,s3.bucket=b,api.autoscaling.enabled=true,ingress.enabled=true
+            echo ---; render --set secrets.mode=explicit,postgres.host=db,postgres.existingSecret=pg,encryptionKeyExistingSecret=enc,s3.bucket=b,s3.existingSecret=s3
+            echo ---; render --set postgres.host=db,postgres.admin.user=admin,service.type=LoadBalancer,s3.bucket=b
+          } > /tmp/rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/rendered.yaml
+          # explicit mode must refuse to generate secrets
+          if render --set secrets.mode=explicit,postgres.host=db,s3.bucket=b >/dev/null 2>&1; then
+            echo "secrets.mode=explicit rendered without secrets"; exit 1
+          fi
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - name: terraform fmt and validate
+        run: |
+          terraform fmt -check -recursive deploy/terraform
           for c in aws gcp azure; do
-            (cd deploy/terraform/$c && terraform init -backend=false -input=false >/dev/null && terraform validate)
+            (cd deploy/terraform/$c && terraform init -backend=false -input=false -lockfile=readonly >/dev/null && terraform validate)
           done
       - name: compose config
         run: |
           cd deploy/compose
           printf 'POSTGRES_PASSWORD=x\nMINIO_ROOT_USER=x\nMINIO_ROOT_PASSWORD=xxxxxxxx\nBURROW_ENCRYPTION_KEY=%s\nBURROW_SUPERUSER_EMAIL=a@b.c\nBURROW_SUPERUSER_PASSWORD=x\n' "$(printf 'k%.0s' {1..32})" > .env
           docker compose config -q
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh scripts/pg-test/*.sh deploy/compose/postgres-init/*.sh
 
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: false

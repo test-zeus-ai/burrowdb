@@ -70,7 +70,32 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	return c.send(req, out)
 }
 
+// PathError is returned for a request path with a dot segment ("." or "..") or an encoded
+// slash in a segment: a name such as ".." would otherwise address another endpoint.
+type PathError struct{ Path string }
+
+func (e *PathError) Error() string {
+	return fmt.Sprintf("invalid name in request path %q: names cannot be \".\", \"..\" or contain \"/\"", e.Path)
+}
+
+// CheckPath rejects paths with dot segments or encoded slashes.
+func CheckPath(path string) error {
+	for _, seg := range strings.Split(path, "/") {
+		low := strings.ToLower(seg)
+		if seg == "." || seg == ".." || low == "%2e" || low == "%2e%2e" || low == ".%2e" || low == "%2e." || strings.Contains(low, "%2f") {
+			return &PathError{Path: path}
+		}
+	}
+	return nil
+}
+
+// ErrStreamClosed is returned by Subscribe when the server ends the realtime stream.
+var ErrStreamClosed = errors.New("the server closed the realtime stream")
+
 func (c *Client) newRequest(ctx context.Context, method, path string, query url.Values, body io.Reader) (*http.Request, error) {
+	if err := CheckPath(path); err != nil {
+		return nil, err
+	}
 	u := c.BaseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -195,6 +220,8 @@ type Event struct {
 
 // Subscribe opens the realtime stream, subscribes to topics and calls fn for every event until ctx ends.
 // onConnect runs after every (re)subscribe, which is when a client should refetch what it shows.
+// It returns nil when ctx ends and ErrStreamClosed when the server closes the stream; callers
+// that want to keep watching reconnect (and refetch) on ErrStreamClosed or a network error.
 func (c *Client) Subscribe(ctx context.Context, topics []string, onConnect func(), fn func(Event)) error {
 	req, err := c.newRequest(ctx, http.MethodGet, "/api/realtime", nil, nil)
 	if err != nil {
@@ -247,8 +274,11 @@ func (c *Client) Subscribe(ctx context.Context, topics []string, onConnect func(
 			fn(ev)
 		}
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := sc.Err(); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
-	return nil
+	return ErrStreamClosed
 }

@@ -60,8 +60,8 @@ func GenerateDefaultRandomId() string {
 
 // GenerateNewUUIDV7 generates a uuid in v7 format.
 func GenerateNewUUIDV7() string {
-	id, _ := uuid.NewV7()
-	return id.String()
+	// burrowDB: NewV7 fails only when the system's random source does; an all-zero id must never be returned
+	return uuid.Must(uuid.NewV7()).String()
 }
 
 // crc32Checksum generates a stringified crc32 checksum from the provided plain string.

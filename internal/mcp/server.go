@@ -3,6 +3,12 @@
 // Every tool goes through the server's REST API with the caller's token, so the server's own API rules
 // decide what an agent may read or change. Tools that change or delete data need confirm=true, and
 // --read-only does not register them at all.
+//
+// confirm=true is a convention, not a security control: the agent sets it itself. The real gate is
+// the MCP host asking a human before a tool call, and the token the server was started with. For
+// that reason the raw SQL tool is only registered with AllowSQL, and record and collection writes
+// on system collections (names starting with "_", such as _superusers) are refused unless
+// AllowSystemCollections is set.
 package mcp
 
 import (
@@ -12,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/test-zeus-ai/burrowdb/internal/client"
@@ -21,6 +28,10 @@ import (
 type Options struct {
 	ReadOnly bool
 	Version  string
+	// AllowSQL registers the sql tool (arbitrary SQL through the superuser console).
+	AllowSQL bool
+	// AllowSystemCollections lets write tools touch collections whose name starts with "_".
+	AllowSystemCollections bool
 }
 
 // New builds the MCP server for one burrowDB client.
@@ -30,7 +41,7 @@ func New(c *client.Client, o Options) *sdk.Server {
 			"(e.g. status = \"open\" && created > @todayStart). Read the schema with list_collections before writing records. " +
 			"Tools that change data need confirm=true: say what you will change and get the user's go-ahead first.",
 	})
-	t := &tools{c: c}
+	t := &tools{c: c, allowSystem: o.AllowSystemCollections}
 	ro := &sdk.ToolAnnotations{ReadOnlyHint: true}
 	yes := true
 	no := false
@@ -54,12 +65,28 @@ func New(c *client.Client, o Options) *sdk.Server {
 	sdk.AddTool(s, &sdk.Tool{Name: "delete_record", Description: "Delete a record. Needs confirm=true.", Annotations: destroy}, t.deleteRecord)
 	sdk.AddTool(s, &sdk.Tool{Name: "save_collection", Description: "Create a collection, or update one when name_or_id is given. Needs confirm=true.", Annotations: write}, t.saveCollection)
 	sdk.AddTool(s, &sdk.Tool{Name: "import_collections", Description: "Create or update many collections at once (schema as code). delete_missing drops collections not listed, with their data. Needs confirm=true.", Annotations: destroy}, t.importCollections)
-	sdk.AddTool(s, &sdk.Tool{Name: "sql", Description: "Run one SQL statement on the PostgreSQL data database through the superuser SQL console. Needs confirm=true.", Annotations: destroy}, t.sql)
+	if o.AllowSQL {
+		sdk.AddTool(s, &sdk.Tool{Name: "sql", Description: "Run one SQL statement on the PostgreSQL data database through the superuser SQL console. Needs confirm=true.", Annotations: destroy}, t.sql)
+	}
 	sdk.AddTool(s, &sdk.Tool{Name: "create_backup", Description: "Create a backup now (superuser). Needs confirm=true.", Annotations: write}, t.createBackup)
 	return s
 }
 
-type tools struct{ c *client.Client }
+type tools struct {
+	c           *client.Client
+	allowSystem bool
+}
+
+// checkWritable refuses writes to system collections (names starting with "_") unless allowed.
+func (t *tools) checkWritable(collection string) error {
+	if collection == "" {
+		return fmt.Errorf("collection is required")
+	}
+	if strings.HasPrefix(collection, "_") && !t.allowSystem {
+		return fmt.Errorf("not done: %s is a system collection; the MCP server was started without --allow-system-collections", collection)
+	}
+	return nil
+}
 
 // result helpers
 
@@ -276,11 +303,17 @@ func (t *tools) createRecord(ctx context.Context, _ *sdk.CallToolRequest, in wri
 	if err := needConfirm(in.Confirm, "create_record"); err != nil {
 		return fail(err)
 	}
+	if err := t.checkWritable(in.Collection); err != nil {
+		return fail(err)
+	}
 	return t.send(ctx, http.MethodPost, recordsPath(in.Collection), in.Data)
 }
 
 func (t *tools) updateRecord(ctx context.Context, _ *sdk.CallToolRequest, in writeRecordIn) (*sdk.CallToolResult, any, error) {
 	if err := needConfirm(in.Confirm, "update_record"); err != nil {
+		return fail(err)
+	}
+	if err := t.checkWritable(in.Collection); err != nil {
 		return fail(err)
 	}
 	if in.ID == "" {
@@ -293,6 +326,9 @@ func (t *tools) deleteRecord(ctx context.Context, _ *sdk.CallToolRequest, in wri
 	if err := needConfirm(in.Confirm, "delete_record"); err != nil {
 		return fail(err)
 	}
+	if err := t.checkWritable(in.Collection); err != nil {
+		return fail(err)
+	}
 	if in.ID == "" {
 		return fail(fmt.Errorf("id is required"))
 	}
@@ -303,6 +339,12 @@ func (t *tools) saveCollection(ctx context.Context, _ *sdk.CallToolRequest, in s
 	if err := needConfirm(in.Confirm, "save_collection"); err != nil {
 		return fail(err)
 	}
+	name, _ := in.Collection["name"].(string)
+	for _, n := range []string{in.NameOrID, name} {
+		if strings.HasPrefix(n, "_") && !t.allowSystem {
+			return fail(t.checkWritable(n))
+		}
+	}
 	if in.NameOrID == "" {
 		return t.send(ctx, http.MethodPost, "/api/collections", in.Collection)
 	}
@@ -312,6 +354,11 @@ func (t *tools) saveCollection(ctx context.Context, _ *sdk.CallToolRequest, in s
 func (t *tools) importCollections(ctx context.Context, _ *sdk.CallToolRequest, in importIn) (*sdk.CallToolResult, any, error) {
 	if err := needConfirm(in.Confirm, "import_collections"); err != nil {
 		return fail(err)
+	}
+	for _, col := range in.Collections {
+		if n, _ := col["name"].(string); strings.HasPrefix(n, "_") && !t.allowSystem {
+			return fail(t.checkWritable(n))
+		}
 	}
 	return t.send(ctx, http.MethodPut, "/api/collections/import", map[string]any{"collections": in.Collections, "deleteMissing": in.DeleteMissing})
 }

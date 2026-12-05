@@ -37,12 +37,12 @@ Output is JSON when piped, so scripts and agents can parse it.
 | --- | --- |
 | 0 | OK |
 | 1 | Other error |
-| 2 | Usage error |
+| 2 | Usage error (unknown command or flag, wrong arguments, a name such as `..`) |
 | 3 | Not authenticated or not allowed (401, 403) |
 | 4 | Not found (404) |
 | 5 | Conflict (409, 412), including a failed `--if-updated` check |
 | 6 | Bad input (400) |
-| 7 | Server unavailable (5xx, connection refused, unknown host) |
+| 7 | Server unavailable or busy (5xx, 429, connection refused, unknown host); retry later. Also `doctor` when the server is not ready |
 
 ## Log in
 
@@ -105,7 +105,9 @@ burrow realtime watch posts/RECORD_ID orders/*
 ```
 
 Prints one JSON event per line until you stop it. Topics are `COLLECTION`, `COLLECTION/*` or
-`COLLECTION/ID`.
+`COLLECTION/ID`. When the stream drops, `watch` reconnects with backoff (up to 30 s) and prints a
+`subscribed` line again; events sent while it was disconnected are not replayed, so refetch when you see
+it. `--once` exits non-zero instead of reconnecting. Events whose data is not JSON are reported on stderr.
 
 ## SQL, settings, logs and raw API calls
 
@@ -132,7 +134,8 @@ burrow doctor
 `status` reports `/api/health`, `/readyz`, the server version from `burrow_info` and the number of
 realtime clients. `doctor` checks what a cluster needs and prints each check: the server is reachable
 and ready, you are logged in as a superuser, files are on S3, SMTP is set, scheduled backups are on,
-backups go to S3, and the app URL is not localhost.
+backups go to S3, and the app URL is not localhost. It exits 7 when the server is unreachable or not
+ready; the other checks are advice and do not change the exit code.
 
 ## Backups
 
@@ -173,27 +176,39 @@ These run the PocketBase engine. Configuration is in [Configuration](configurati
 burrow up local --source .              # Docker Compose on this machine
 burrow up kind --source .               # a kind cluster
 burrow up k8s --kube-context CTX --values my-values.yaml
-burrow up aws                           # Terraform plan; add --apply --yes to create
+burrow up aws                           # shows the account and region, writes and shows a Terraform plan
+burrow up aws --apply --yes             # applies exactly that saved plan
+burrow up aws --stack staging           # another environment: its own directory, state and resource names
 burrow down local
 ```
 
 | `burrow up` flag | What |
 | --- | --- |
-| `--dir` | Where the stack files go (default `~/.burrow/stacks/TARGET`) |
-| `--source` | Build the image from this checkout instead of pulling |
-| `--image` | Image to run (default `ghcr.io/test-zeus-ai/burrowdb:latest`, not published yet) |
-| `--replicas` | API replicas (default 2) |
+| `--dir` | Where the stack files go (default `~/.burrow/stacks/TARGET`, or `TARGET-STACK` with `--stack`) |
+| `--source` | Build the image from this checkout instead of pulling (not for clouds: push an image and pass `--image`) |
+| `--image` | Image to run (default `ghcr.io/test-zeus-ai/burrowdb:latest`, not published yet). A digest (`repo@sha256:...`) works |
+| `--replicas` | API replicas (default 2; clouds keep the module default of 3 unless you pass it) |
 | `--port` | local: port on 127.0.0.1 (default 8090) |
 | `--kube-context` | k8s: context to install into (required) |
 | `--namespace`, `--release` | kind and k8s: default `burrowdb` |
 | `--values` | kind and k8s: extra Helm values file (repeatable) |
-| `--apply`, `--yes` | Clouds: apply the plan; `--apply` needs `--yes` |
+| `--apply`, `--yes` | Clouds: apply the plan saved by the previous `burrow up` (refused when there is none); `--apply` needs `--yes` |
+| `--stack` | Clouds: stack name (default `default`). Each stack has its own directory, Terraform state and resource names |
+| `--upgrade-module` | Clouds: replace the stack's Terraform module and chart with the ones in this binary |
+
+Clouds are two steps. `burrow up aws` prints the identity and region your credentials point at, writes
+the module into the stack directory, runs `terraform init` and `terraform plan -out=burrow.tfplan`, and
+shows the plan. `burrow up aws --apply --yes` runs `terraform apply burrow.tfplan`: exactly what you
+reviewed, nothing re-planned. A module file you edited is kept; when this binary ships a different copy
+it is written next to it as `FILE.new`. `--image` and `--replicas` go into `burrow.auto.tfvars.json`, so
+plan, apply and `down` see the same values. The stack directory is 0700 and the Terraform state, plan and
+variables files are 0600: they hold the database password and storage keys.
 
 | `burrow down` flag | What |
 | --- | --- |
 | `--volumes` | local: also delete the database and file volumes (needs `--yes`) |
 | `--delete-cluster` | kind: delete the kind cluster |
-| `--kube-context`, `--namespace`, `--release`, `--dir` | As for `up` |
+| `--kube-context`, `--namespace`, `--release`, `--dir`, `--stack` | As for `up` |
 | `--yes` | Confirm; required for `--volumes` and for clouds (`terraform destroy`) |
 
 Details: [Quick start](quickstart.md), [Kubernetes](kubernetes.md), [Clouds](clouds.md).
@@ -203,6 +218,7 @@ Details: [Quick start](quickstart.md), [Kubernetes](kubernetes.md), [Clouds](clo
 ```bash
 burrow mcp                     # MCP server on stdio
 burrow mcp --read-only         # only the tools that read
+burrow mcp --allow-sql         # also the raw SQL tool (superuser console)
 burrow mcp --listen 127.0.0.1:8765
 burrow skills list
 burrow skills install          # into ~/.claude/skills; --dir for another place, --force to replace

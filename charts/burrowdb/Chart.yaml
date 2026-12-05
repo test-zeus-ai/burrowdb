@@ -4,6 +4,8 @@ description: burrowDB - PocketBase on PostgreSQL, horizontally scalable (API rep
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
 home: https://github.com/test-zeus-ai/burrowdb
+icon: https://raw.githubusercontent.com/test-zeus-ai/burrowdb/dev/docs/assets/burrowdb-icon.svg
 sources: [https://github.com/test-zeus-ai/burrowdb]
 keywords: [pocketbase, postgresql, backend, realtime, baas]

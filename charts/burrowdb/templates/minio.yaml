@@ -1,6 +1,7 @@
 {{- if .Values.s3.bundled.enabled }}
 {{- $f := include "burrowdb.fullname" . }}
-# In-cluster MinIO for kind and test clusters. Use S3, GCS or another object store in production.
+# In-cluster single-replica MinIO for kind and test clusters: one disk holds every file and backup, and the image no
+# longer receives updates. Use S3, GCS or another object store in production.
 apiVersion: v1
 kind: Service
 metadata:
@@ -25,21 +26,27 @@ spec:
     metadata:
       labels: {{- include "burrowdb.selector" (dict "ctx" . "component" "minio") | nindent 8 }}
     spec:
-      securityContext: {fsGroup: 1001}
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1001, fsGroup: 1001, seccompProfile: {type: RuntimeDefault}}  # no runAsGroup: the image writes to dirs owned by group 0
       containers:
         - name: minio
           image: {{ .Values.s3.bundled.image }}
           ports: [{name: s3, containerPort: 9000}]
           env:
             - name: MINIO_ROOT_USER
-              valueFrom: {secretKeyRef: {name: {{ include "burrowdb.secret" . }}, key: s3-access-key}}
+              valueFrom:
+                secretKeyRef:
+                  {{- include "burrowdb.secretRef" (dict "ctx" . "existing" .Values.s3.existingSecret "key" "s3-access-key") | nindent 18 }}
             - name: MINIO_ROOT_PASSWORD
-              valueFrom: {secretKeyRef: {name: {{ include "burrowdb.secret" . }}, key: s3-secret}}
+              valueFrom:
+                secretKeyRef:
+                  {{- include "burrowdb.secretRef" (dict "ctx" . "existing" .Values.s3.existingSecret "key" "s3-secret") | nindent 18 }}
             - name: MINIO_DEFAULT_BUCKETS
               value: {{ printf "%s,%s" (.Values.s3.bucket | default "burrow") (.Values.backups.bucket | default (.Values.s3.bucket | default "burrow")) | quote }}
           readinessProbe:
             httpGet: {path: /minio/health/live, port: s3}
             periodSeconds: 3
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts: [{name: data, mountPath: /bitnami/minio/data}]
   volumeClaimTemplates:
     - metadata: {name: data}

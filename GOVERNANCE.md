@@ -26,7 +26,9 @@ Anyone can be a contributor; no permission is needed.
   small fix).
 - A pull request needs the approval of one maintainer who did not write it. Changes to the engine
   patch series, the cluster model (roles, cron leases, the realtime bridge, the migrate step), the
-  security model or the release process need two.
+  security model or the release process need two once MAINTAINERS.md lists at least three
+  maintainers; until then one approval plus green CI is enough, and the reviewer notes the extra care
+  in the review.
 - Larger changes (new components, storage or protocol changes, breaking changes) start as an issue
   that describes the problem and the approach, and update [docs/DESIGN.md](docs/DESIGN.md) when
   accepted.

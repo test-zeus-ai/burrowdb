@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
 
@@ -205,6 +206,76 @@ func TestSQLRun(t *testing.T) {
 			// burrowDB: PostgreSQL's extended protocol runs one statement per read query
 			ExpectedStatus:  400,
 			ExpectedContent: []string{`cannot insert multiple commands into a prepared statement`},
+			ExpectedEvents:  map[string]int{"*": 0},
+		},
+		// burrowDB: console guards on PostgreSQL (see sql_guard.go)
+		{
+			Name:    "read runs in a read-only transaction",
+			Method:  http.MethodPost,
+			URL:     "/api/sql",
+			Body:    strings.NewReader(`{"query":"select nextval('test_sql_seq')"}`),
+			Headers: map[string]string{"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY"},
+			BeforeTestFunc: func(t testing.TB, app *tests.TestApp, e *core.ServeEvent) {
+				if _, err := app.DB().NewQuery("create sequence test_sql_seq").Execute(); err != nil {
+					t.Fatal(err)
+				}
+			},
+			ExpectedStatus:  400,
+			ExpectedContent: []string{`read-only transaction`},
+			ExpectedEvents:  map[string]int{"*": 0},
+		},
+		{
+			Name:            "server file functions are refused",
+			Method:          http.MethodPost,
+			URL:             "/api/sql",
+			Body:            strings.NewReader(`{"query":"select pg_read_file('/etc/passwd', 0, 50)"}`),
+			Headers:         map[string]string{"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY"},
+			ExpectedStatus:  400,
+			ExpectedContent: []string{`does not allow pg_read_file()`},
+			ExpectedEvents:  map[string]int{"*": 0},
+		},
+		{
+			Name:            "COPY PROGRAM is refused",
+			Method:          http.MethodPost,
+			URL:             "/api/sql",
+			Body:            strings.NewReader(`{"query":"COPY (select 1) TO PROGRAM 'id'"}`),
+			Headers:         map[string]string{"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY"},
+			ExpectedStatus:  400,
+			ExpectedContent: []string{`does not allow COPY`},
+			ExpectedEvents:  map[string]int{"*": 0},
+		},
+		{
+			Name:            "session settings are refused",
+			Method:          http.MethodPost,
+			URL:             "/api/sql",
+			Body:            strings.NewReader(`{"query":"SET statement_timeout = 1"}`),
+			Headers:         map[string]string{"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY"},
+			ExpectedStatus:  400,
+			ExpectedContent: []string{`only allows SET LOCAL`},
+			ExpectedEvents:  map[string]int{"*": 0},
+		},
+		{
+			Name:    "writing CTE runs in a transaction and returns its rows",
+			Method:  http.MethodPost,
+			URL:     "/api/sql",
+			Body:    strings.NewReader(`{"query":"with x as (insert into test_sql_cte(id) values (7) returning id) select id from x"}`),
+			Headers: map[string]string{"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY"},
+			BeforeTestFunc: func(t testing.TB, app *tests.TestApp, e *core.ServeEvent) {
+				if _, err := app.DB().NewQuery("create table test_sql_cte(id int primary key)").Execute(); err != nil {
+					t.Fatal(err)
+				}
+			},
+			AfterTestFunc: func(t testing.TB, app *tests.TestApp, res *http.Response) {
+				var total int
+				if err := app.DB().NewQuery("select count(*) from test_sql_cte").Row(&total); err != nil {
+					t.Fatal(err)
+				}
+				if total != 1 {
+					t.Fatalf("Expected 1 row, found %d", total)
+				}
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{`"rows":[["7"]]`},
 			ExpectedEvents:  map[string]int{"*": 0},
 		},
 	}

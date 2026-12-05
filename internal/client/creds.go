@@ -51,7 +51,33 @@ func SaveToken(url, token string) error {
 		return err
 	}
 	raw, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(credsPath(), raw, 0o600)
+	return writePrivate(credsPath(), raw)
+}
+
+// writePrivate writes data to path with mode 0600 through a temporary file and a rename, so a
+// crash never leaves a half-written file and an existing file with a wider mode ends up 0600.
+func writePrivate(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Resolve picks the server URL and token: flags, then BURROW_URL / BURROW_TOKEN, then the stored login.
