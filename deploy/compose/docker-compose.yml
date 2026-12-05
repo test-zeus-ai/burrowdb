@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
 
   pgbouncer:
-    image: edoburu/pgbouncer:v1.23.0-p1@sha256:d5d4986bed01917813c138c95fbd0ecbc15db8383c5e19dbb75a4444a2f579a0
+    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
     environment:
       DB_HOST: postgres
       DB_USER: burrow
