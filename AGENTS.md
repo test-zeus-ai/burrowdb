@@ -3,7 +3,7 @@
 Guidance for coding agents (and people) working **on** this repository. To *use* burrowDB from an
 agent, see [`skills/`](skills/) and [docs/guide/coding-agents.md](docs/guide/coding-agents.md).
 
-burrowDB is PocketBase on vanilla PostgreSQL with many API replicas: a fork of PocketBase v0.40.5 that
+burrowDB is PocketBase on vanilla PostgreSQL with many API replicas: a fork of PocketBase v0.40.6 that
 carries the PostgreSQL port from fondoger/pocketbase, plus a `burrow` binary that adds process roles,
 cluster-wide cron leases, health endpoints, a migrate step, a CLI, an MCP server and a deploy kit. Read
 [docs/guide/architecture.md](docs/guide/architecture.md) before changing how processes talk to each

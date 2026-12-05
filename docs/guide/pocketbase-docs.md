@@ -5,7 +5,7 @@ description: "Which PocketBase documentation pages apply to burrowDB as written,
 
 # Using the PocketBase docs
 
-burrowDB runs PocketBase v0.40.5, so the [PocketBase documentation](https://pocketbase.io/docs/) is the reference
+burrowDB runs PocketBase v0.40.6, so the [PocketBase documentation](https://pocketbase.io/docs/) is the reference
 for building your app: collections, rules, auth, files, the SDKs, the REST API and JS hooks. This page lists each
 PocketBase docs page and says whether it applies to burrowDB as written. Where it says **as written**, follow the
 PocketBase page. Where there is a note, the page applies and the note says what is different. The full list of

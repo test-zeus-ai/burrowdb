@@ -12,7 +12,7 @@ PocketBase (engine/)
 https://github.com/pocketbase/pocketbase
 https://pocketbase.io
 
-burrowDB's engine is a fork of PocketBase v0.40.5 (engine/UPSTREAM_VERSION).
+burrowDB's engine is a fork of PocketBase v0.40.6 (engine/UPSTREAM_VERSION).
 The license file is engine/LICENSE.md.
 
 The MIT License (MIT)
