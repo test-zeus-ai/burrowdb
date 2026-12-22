@@ -49,7 +49,7 @@ func PostgresDBConnectFunc(connectionString string, directURL ...string) DBConne
 		urlClone := *url
 		urlClone.Path = dbName
 		urlClone.RawQuery = withDefaultExecMode(urlClone.Query()).Encode()
-		db, err := dbx.MustOpen("pgx", urlClone.String())
+		db, err := openPostgres(urlClone.String())
 		if err != nil && regexp.MustCompile(`database ".+" does not exist`).MatchString(err.Error()) {
 			// A pod whose database name is wrong must not quietly create an empty one next to the real data
 			// (PB_ALLOW_CREATE_DATABASE=false); operators turn creation on only for a new environment.
@@ -61,7 +61,7 @@ func PostgresDBConnectFunc(connectionString string, directURL ...string) DBConne
 				return nil, fmt.Errorf("Failed to create database [%s]: %s, please create it manually", dbName, RedactDBError(err))
 			}
 			fmt.Println("Database created, reconnecting:", dbName)
-			db, err = dbx.MustOpen("pgx", urlClone.String())
+			db, err = openPostgres(urlClone.String())
 		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect to Postgres: %s", RedactDBError(err))
