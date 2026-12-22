@@ -6,7 +6,12 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
 Fewer database round trips, with the same API behaviour.
+
+**Before you upgrade:** a pgbouncer that you run yourself must be 1.22 or later. The compose stack and the Helm chart
+ship 1.26.2.
 
 ### Security
 
@@ -23,7 +28,7 @@ Fewer database round trips, with the same API behaviour.
   joins that apply another collection's list rule), so its cached description is reused.
 - A replica that starts or reconnects loads the auth records of remote realtime clients in batches instead
   of one query per client.
-- Dependencies: Alpine 3.25, newer `golang.org/x` modules, MCP Go SDK 1.9.1.
+- Dependencies: Alpine 3.25, newer `golang.org/x` modules, MCP Go SDK 1.9.1, mimetype 1.4.17.
 
 ### Fixed
 
