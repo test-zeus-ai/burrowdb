@@ -169,7 +169,9 @@ func (r *RecordFieldResolver) updateQueryWithCollectionListRule(c *Collection, t
 	cloneR.baseCollection = c
 	cloneR.baseCollectionAlias = tableAlias
 	cloneR.allowHiddenFields = true
-	cloneR.joinAliasSuffix = security.PseudorandomString(8)
+	// burrowDB: derived from the table alias, which is unique among listRuleJoins, instead of random, so that the statement
+	// text repeats and the driver's description cache can work (see multiMatchAlias in tools/search)
+	cloneR.joinAliasSuffix = security.SHA256(tableAlias)[:8]
 
 	// The extra "id='' || (\nRULE\n)" concatenated part on its own
 	// doesn't make much sense because all records are required to have an id,

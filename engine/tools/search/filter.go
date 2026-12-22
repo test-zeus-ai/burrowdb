@@ -1049,8 +1049,8 @@ func (e *manyVsManyExpr) Build(db *dbx.DB, params dbx.Params) string {
 		return "0=1"
 	}
 
-	lAlias := "__ml" + security.PseudorandomString(8)
-	rAlias := "__mr" + security.PseudorandomString(8)
+	// burrowDB: fixed aliases, see multiMatchAlias
+	const lAlias, rAlias = "__ml_sub", "__mr_sub"
 
 	whereExpr, buildErr := buildResolversExpr(
 		&ResolverResult{
@@ -1089,6 +1089,13 @@ func (e *manyVsManyExpr) Build(db *dbx.DB, params dbx.Params) string {
 
 var _ dbx.Expression = (*manyVsOneExpr)(nil)
 
+// multiMatchAlias is the alias of a multi-match subquery.
+//
+// burrowDB: upstream adds a random part. The alias is only visible inside its own NOT EXISTS (...), so it does not have to
+// be unique, and with a random part the statement text never repeats: pgx, which caches statement descriptions by text,
+// then pays one more round trip for every query and fills its cache with entries that are never used again.
+const multiMatchAlias = "__sm_sub"
+
 // manyVsOneExpr constructs a multi-match many<->one db where expression.
 //
 // Expects subQuery to return a subquery with a single "multiMatchValue" column.
@@ -1111,7 +1118,7 @@ func (e *manyVsOneExpr) Build(db *dbx.DB, params dbx.Params) string {
 		return "0=1"
 	}
 
-	alias := "__sm" + security.PseudorandomString(8)
+	const alias = multiMatchAlias
 
 	r1 := &ResolverResult{
 		NullFallback: e.nullFallback,
