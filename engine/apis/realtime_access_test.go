@@ -18,23 +18,23 @@ import (
 	"github.com/pocketbase/pocketbase/tools/subscriptions"
 )
 
-// queryLog records the SQL of the read queries that contain match.
+// queryLog records the SQL of the read queries that contain every part.
 type queryLog struct {
 	mu      sync.Mutex
-	match   string
+	parts   []string
 	queries []string
 }
 
-func recordQueries(t testing.TB, app core.App, match string) *queryLog {
+func recordQueries(t testing.TB, app core.App, parts ...string) *queryLog {
 	t.Helper()
 	db, ok := app.ConcurrentDB().(*dbx.DB)
 	if !ok {
 		t.Fatal("the app has no *dbx.DB")
 	}
-	l := &queryLog{match: match}
+	l := &queryLog{parts: parts}
 	old := db.QueryLogFunc
 	db.QueryLogFunc = func(ctx context.Context, d time.Duration, q string, rows *sql.Rows, err error) {
-		if strings.Contains(q, l.match) {
+		if !slices.ContainsFunc(l.parts, func(part string) bool { return !strings.Contains(q, part) }) {
 			l.mu.Lock()
 			l.queries = append(l.queries, q)
 			l.mu.Unlock()
@@ -53,6 +53,12 @@ func (l *queryLog) take() []string {
 	q := l.queries
 	l.queries = nil
 	return q
+}
+
+// accessQueries records the access checks of access_items records.
+func (w *accessWorld) accessQueries(t testing.TB) *queryLog {
+	t.Helper()
+	return recordQueries(t, w.app, "SELECT (1)", `FROM "access_items"`)
 }
 
 type accessWorld struct {
@@ -116,6 +122,30 @@ func (in *inbox) count() int {
 	return len(in.got)
 }
 
+// expectGroups waits until every inbox of group i has want(i) events, then checks that no inbox gets more: messages are
+// sent in the background.
+func expectGroups(t testing.TB, groups [][]*inbox, want func(i int) int) {
+	t.Helper()
+	differs := func(isWrong func(got, want int) bool) error {
+		for i, group := range groups {
+			for _, in := range group {
+				if n := in.count(); isWrong(n, want(i)) {
+					return fmt.Errorf("group %d: expected %d events, got %d", i, want(i), n)
+				}
+			}
+		}
+		return nil
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for differs(func(got, want int) bool { return got < want }) != nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // an event too many has no moment to wait for
+	if err := differs(func(got, want int) bool { return got != want }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (w *accessWorld) save(t testing.TB, owner, status string) *core.Record {
 	t.Helper()
 	r := core.NewRecord(w.col)
@@ -156,6 +186,14 @@ func TestRealtimeAccessChecksAreSharedOnlyBetweenEqualSubscribers(t *testing.T) 
 			[]group{{0, "access_items/*", 1}, {1, "access_items/*", 0}}, 2},
 		{"client filters keep subscriptions apart", `status != ""`,
 			[]group{{-1, filterOpen, 1}, {-1, filterClosed, 0}}, 3},
+		{"a plain client filter is one query for everyone", `status != ""`,
+			[]group{{-1, filterOpen, 1}, {0, filterOpen, 1}, {1, filterOpen, 1}}, 2},
+		{"options that the rule does not read do not matter", `status = "open"`,
+			[]group{{-1, `access_items/*?options={"query":{"page":"1"},"headers":{"X-T":"a"}}`, 1}, {-1, `access_items/*?options={"query":{"page":"2"},"headers":{"X-T":"b"}}`, 1}}, 1},
+		{"a missing query param differs from an empty one", `@request.query.k:isset = true`,
+			[]group{{-1, `access_items/*?options={"query":{"k":""}}`, 1}, {-1, "access_items/*", 0}}, 2},
+		{"fields for superusers deny only the subscription that names them", `status != ""`,
+			[]group{{-1, filterOpen, 1}, {-1, `access_items/*?options={"query":{"filter":"status='open'","sort":"@collection.users.id"}}`, 0}}, 2},
 		{"query params used by the rule keep subscriptions apart", `@request.query.k = "yes"`,
 			[]group{{-1, `access_items/*?options={"query":{"k":"yes"}}`, 1}, {-1, `access_items/*?options={"query":{"k":"no"}}`, 0}}, 2},
 		{"headers used by the rule keep subscriptions apart", `@request.headers.x_k = "yes"`,
@@ -177,20 +215,13 @@ func TestRealtimeAccessChecksAreSharedOnlyBetweenEqualSubscribers(t *testing.T) 
 				}
 			}
 
-			log := recordQueries(t, w.app, "(1)")
+			log := w.accessQueries(t)
 			w.save(t, w.users[0].Id, "open")
 			if n := len(log.take()); n > s.maxQueries {
 				t.Errorf("expected at most %d access queries, got %d", s.maxQueries, n)
 			}
 
-			time.Sleep(200 * time.Millisecond) // messages are sent in the background
-			for i, g := range s.groups {
-				for _, in := range inboxes[i] {
-					if n := in.count(); n != g.expect {
-						t.Fatalf("group %d: expected %d events, got %d", i, g.expect, n)
-					}
-				}
-			}
+			expectGroups(t, inboxes, func(i int) int { return s.groups[i].expect })
 		})
 	}
 }
@@ -204,10 +235,7 @@ func TestRealtimeAccessChecksSeparateStaleAuthStates(t *testing.T) {
 	unverified.SetVerified(false)
 	yes, no := w.connect(verified, "access_items/*"), w.connect(unverified, "access_items/*")
 	w.save(t, "", "open")
-	time.Sleep(200 * time.Millisecond)
-	if yes.count() != 1 || no.count() != 0 {
-		t.Fatalf("expected 1 and 0 events, got %d and %d", yes.count(), no.count())
-	}
+	expectGroups(t, [][]*inbox{{yes}, {no}}, func(i int) int { return 1 - i })
 }
 
 // An answer is valid for one write only: the next write is checked again.
@@ -227,10 +255,7 @@ func TestRealtimeAccessChecksAreNotKeptBetweenWrites(t *testing.T) {
 	if err := w.app.Delete(r); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
-	if n := in.count(); n != 3 { // create, update, delete
-		t.Fatalf("expected 3 events, got %d", n)
-	}
+	expectGroups(t, [][]*inbox{{in}}, func(int) int { return 3 }) // create, update, delete
 }
 
 // A filter over a relation is checked with the list rule of the related collection, which can read the request: the same
@@ -283,14 +308,30 @@ func TestRealtimeAccessChecksSeparateEqualFiltersWithRelatedRules(t *testing.T) 
 			if err := w.app.Save(r); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(200 * time.Millisecond)
-			for i := range allowed {
-				if a, d := allowed[i].count(), denied[i].count(); a != 1 || d != 0 {
-					t.Fatalf("expected 1 and 0 events, got %d and %d", a, d)
-				}
-			}
+			expectGroups(t, [][]*inbox{allowed, denied}, func(i int) int { return 1 - i })
 		})
 	}
+}
+
+// A client that connected before its auth collection was renamed keeps the old name, and rules look the collection up by it.
+func TestRealtimeAccessChecksSeparateStaleAuthCollections(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t, `@request.auth.name != ""`)
+	old := *w.users[0].Collection()
+	old.Name = "users_before_the_rename"
+	stale := core.NewRecord(&old)
+	stale.Id = w.users[0].Id
+	stale.SetEmail(w.users[0].Email())
+	stale.SetEmailVisibility(w.users[0].EmailVisibility())
+	stale.SetVerified(w.users[0].Verified())
+
+	groups := make([][]*inbox, 2)
+	for range 20 {
+		groups[0] = append(groups[0], w.connect(w.users[0], "access_items/*"))
+		groups[1] = append(groups[1], w.connect(stale, "access_items/*"))
+	}
+	w.save(t, "", "open")
+	expectGroups(t, groups, func(i int) int { return 1 - i })
 }
 
 // Record ids are unique within a collection only.
@@ -308,10 +349,7 @@ func TestRealtimeAccessChecksSeparateAuthCollections(t *testing.T) {
 	twin.SetVerified(w.users[0].Verified())
 	yes, no := w.connect(w.users[0], "access_items/*"), w.connect(twin, "access_items/*")
 	w.save(t, "", "open")
-	time.Sleep(200 * time.Millisecond)
-	if yes.count() != 1 || no.count() != 0 {
-		t.Fatalf("expected 1 and 0 events, got %d and %d", yes.count(), no.count())
-	}
+	expectGroups(t, [][]*inbox{{yes}, {no}}, func(i int) int { return 1 - i })
 }
 
 // The manage rule decides per user who sees a hidden email.
@@ -333,16 +371,50 @@ func TestRealtimeAccessChecksKeepHiddenEmailsApart(t *testing.T) {
 	if err := w.app.Save(r); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	expectGroups(t, [][]*inbox{{manager}, {other}}, func(int) int { return 1 })
 	for _, s := range []struct {
 		in   *inbox
 		sees bool
 	}{{manager, true}, {other, false}} {
-		if s.in.count() != 1 {
-			t.Fatalf("expected 1 event, got %d", s.in.count())
-		}
 		if got := strings.Contains(s.in.got[0], "hidden@example.com"); got != s.sees {
 			t.Errorf("expected the email to be visible: %v, got %v", s.sees, got)
+		}
+	}
+}
+
+// Enrich hooks run before the manage rule is checked and can change what it reads.
+func TestRealtimeAccessChecksSeparateRequestsChangedByHooks(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t, "")
+	public, manage := "", `@request.body.k = "yes"`
+	members := core.NewAuthCollection("access_members")
+	members.ListRule, members.ManageRule = &public, &manage
+	if err := w.app.Save(members); err != nil {
+		t.Fatal(err)
+	}
+	w.app.OnRecordEnrich("access_members").BindFunc(func(e *core.RecordEnrichEvent) error {
+		e.RequestInfo.Body = map[string]any{"k": e.RequestInfo.Headers["x_k"]}
+		return e.Next()
+	})
+
+	groups := make([][]*inbox, 2)
+	for range 20 {
+		for i, k := range []string{"yes", "no"} {
+			groups[i] = append(groups[i], w.connect(nil, `access_members/*?options={"headers":{"X-K":"`+k+`"}}`))
+		}
+	}
+	r := core.NewRecord(members)
+	r.SetEmail("hidden@example.com")
+	r.SetRandomPassword()
+	if err := w.app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	expectGroups(t, groups, func(int) int { return 1 })
+	for i, group := range groups {
+		for _, in := range group {
+			if got := strings.Contains(in.got[0], "hidden@example.com"); got != (i == 0) {
+				t.Fatalf("group %d: expected the email to be visible: %v, got %v", i, i == 0, got)
+			}
 		}
 	}
 }
@@ -394,7 +466,7 @@ func BenchmarkRealtimeBroadcast(b *testing.B) {
 			for i := range bb.clients {
 				w.connect(w.users[i%len(w.users)], bb.sub)
 			}
-			log := recordQueries(b, w.app, "(1)")
+			log := w.accessQueries(b)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := range b.N {

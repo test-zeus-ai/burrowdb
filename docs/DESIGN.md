@@ -270,7 +270,7 @@ Documented differences live in `docs/guide/compatibility.md`.
 
 ### 5.3 pgbouncer
 
-- pgbouncer ≥ 1.21 in transaction mode, `max_prepared_statements=200`, `default_pool_size=20`,
+- pgbouncer ≥ 1.22 (`DEALLOCATE ALL`) in transaction mode, `max_prepared_statements=200`, `default_pool_size=20`,
   `reserve_pool_size=5`, `max_db_connections=60`, `query_wait_timeout=15s` (larger than the 3 s read
   retry), `server_tls_sslmode=require` on managed databases. Two replicas with a PodDisruptionBudget.
 - pgx uses `cache_describe` (P5). Measured cost: about −19% throughput against named statements, which

@@ -2,6 +2,8 @@ package apis
 
 import (
 	"encoding/json/v2"
+	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -29,15 +31,15 @@ type realtimeAccessKey struct {
 	isFilter bool
 	expr     string
 	auth     realtimeAuthKey
-	params   string // query and headers, JSON
+	params   string // the query and header values that the check can read, JSON
 }
 
 // realtimeAuthKey holds the parts of the in-memory auth record that a rule reads without going to the database
 // (see plainRequestAuthFields in core). Every other @request.auth field is read from its row, found by collection and id.
 type realtimeAuthKey struct {
-	isSet           bool
-	collectionId    string
-	collectionName  string
+	// The object, not its id: the auth fields are resolved through it, and a client that connected before a collection
+	// change still has the old one.
+	collection      *core.Collection
 	id              string
 	email           string
 	emailVisibility bool
@@ -51,6 +53,14 @@ type realtimeAccessAnswer struct {
 	failed  bool // the first check failed: there is no answer to share
 }
 
+type realtimeAccessCheck func() (bool, error)
+
+// allows runs the check on its own. A check that fails denies.
+func (check realtimeAccessCheck) allows() bool {
+	allowed, err := check()
+	return allowed && err == nil
+}
+
 func newRealtimeAccessChecks(app core.App, record *core.Record) *realtimeAccessChecks {
 	return &realtimeAccessChecks{app: app, record: record, answers: map[realtimeAccessKey]*realtimeAccessAnswer{}}
 }
@@ -61,24 +71,20 @@ func (c *realtimeAccessChecks) canAccess(requestInfo *core.RequestInfo, accessRu
 }
 
 func (c *realtimeAccessChecks) passesRule(requestInfo *core.RequestInfo, accessRule *string) bool {
-	check := func() (bool, error) { return c.app.CanAccessRecord(c.record, requestInfo, accessRule) }
+	check := realtimeAccessCheck(func() (bool, error) { return c.app.CanAccessRecord(c.record, requestInfo, accessRule) })
 
-	// answered without a query
-	if accessRule == nil || *accessRule == "" || requestInfo.HasSuperuserAuth() {
-		allowed, err := check()
-		return allowed && err == nil
+	// answered without a query, or not with the inputs that the key knows
+	if accessRule == nil || *accessRule == "" || requestInfo.HasSuperuserAuth() || !isPlainRealtimeRequest(requestInfo) {
+		return check.allows()
 	}
 
 	key := realtimeAccessKey{expr: *accessRule}
 	if strings.Contains(*accessRule, "@request.auth") {
 		key.auth = newRealtimeAuthKey(requestInfo.Auth)
 	}
-	if strings.Contains(*accessRule, "@request.query") || strings.Contains(*accessRule, "@request.headers") {
-		var ok bool
-		if key.params, ok = realtimeParamsKey(requestInfo); !ok {
-			allowed, err := check()
-			return allowed && err == nil
-		}
+	var ok bool
+	if key.params, ok = realtimeParamsKey(realtimeRuleParams(*accessRule, requestInfo)); !ok {
+		return check.allows()
 	}
 
 	return c.answer(key, check)
@@ -90,26 +96,40 @@ func (c *realtimeAccessChecks) passesFilter(requestInfo *core.RequestInfo) bool 
 		return true
 	}
 
-	check := func() (bool, error) { return realtimeMatchesFilter(c.app, c.record, requestInfo, filter) }
-
-	// The filter can pull in the list rules of the collections it joins, and those can read any part of the request.
-	params, ok := realtimeParamsKey(requestInfo)
-	if !ok {
-		allowed, err := check()
-		return allowed && err == nil
+	// depends on the auth state and on more than the filter, and needs no query
+	if checkForSuperuserOnlyRuleFields(requestInfo) != nil {
+		return false
 	}
 
-	return c.answer(realtimeAccessKey{
-		isFilter: true,
-		expr:     filter,
-		auth:     newRealtimeAuthKey(requestInfo.Auth),
-		params:   params,
-	}, check)
+	check := realtimeAccessCheck(func() (bool, error) { return realtimeMatchesFilter(c.app, c.record, requestInfo, filter) })
+	if !isPlainRealtimeRequest(requestInfo) {
+		return check.allows()
+	}
+
+	key := realtimeAccessKey{isFilter: true, expr: filter}
+
+	// A filter with a "." can go through a relation and pull in the list rule of the related collection, which can read
+	// any part of the request. Without one it reads the record only and has one answer for everybody.
+	if strings.Contains(filter, ".") {
+		key.auth = newRealtimeAuthKey(requestInfo.Auth)
+		var ok bool
+		if key.params, ok = realtimeParamsKey(requestInfo.Query, requestInfo.Headers); !ok {
+			return check.allows()
+		}
+	}
+
+	return c.answer(key, check)
+}
+
+// isPlainRealtimeRequest reports whether the parts of the request that realtimeAccessKey leaves out are the ones that
+// every subscription starts with. OnRecordEnrich hooks run before the manage rule is checked and can change them.
+func isPlainRealtimeRequest(requestInfo *core.RequestInfo) bool {
+	return requestInfo.Context == core.RequestInfoContextRealtime && requestInfo.Method == http.MethodGet && len(requestInfo.Body) == 0
 }
 
 // answer returns the known answer for key or runs check. A failed check denies its own subscription only: after it, equal
 // checks run on their own and side by side, as they would without sharing.
-func (c *realtimeAccessChecks) answer(key realtimeAccessKey, check func() (bool, error)) bool {
+func (c *realtimeAccessChecks) answer(key realtimeAccessKey, check realtimeAccessCheck) bool {
 	c.mu.Lock()
 	a := c.answers[key]
 	if a == nil {
@@ -122,12 +142,11 @@ func (c *realtimeAccessChecks) answer(key realtimeAccessKey, check func() (bool,
 		return allowed
 	}
 
-	allowed, err := check()
-	return allowed && err == nil
+	return check.allows()
 }
 
 // share runs check for the first caller and gives the others its answer. It is not done when there is none to share.
-func (a *realtimeAccessAnswer) share(check func() (bool, error)) (allowed, done bool) {
+func (a *realtimeAccessAnswer) share(check realtimeAccessCheck) (allowed, done bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -150,9 +169,7 @@ func newRealtimeAuthKey(auth *core.Record) realtimeAuthKey {
 		return realtimeAuthKey{}
 	}
 	return realtimeAuthKey{
-		isSet:           true,
-		collectionId:    auth.Collection().Id,
-		collectionName:  auth.Collection().Name,
+		collection:      auth.Collection(),
 		id:              auth.Id,
 		email:           auth.Email(),
 		emailVisibility: auth.EmailVisibility(),
@@ -160,7 +177,31 @@ func newRealtimeAuthKey(auth *core.Record) realtimeAuthKey {
 	}
 }
 
-func realtimeParamsKey(requestInfo *core.RequestInfo) (string, bool) {
-	raw, err := json.Marshal([]map[string]string{requestInfo.Query, requestInfo.Headers}, json.Deterministic(true))
+// realtimeRuleParamNames finds the query and header values that a rule names: @request.query.NAME, @request.headers.NAME.
+var realtimeRuleParamNames = regexp.MustCompile(`@request\.(query|headers)\.(\w+)`)
+
+// realtimeRuleParams returns the query and header values that the rule reads. One that is not set is left out, because
+// a rule can tell it from an empty one (":isset").
+func realtimeRuleParams(rule string, requestInfo *core.RequestInfo) (query, headers map[string]string) {
+	for _, m := range realtimeRuleParamNames.FindAllStringSubmatch(rule, -1) {
+		from, to := requestInfo.Query, &query
+		if m[1] == "headers" {
+			from, to = requestInfo.Headers, &headers
+		}
+		if v, ok := from[m[2]]; ok {
+			if *to == nil {
+				*to = map[string]string{}
+			}
+			(*to)[m[2]] = v
+		}
+	}
+	return query, headers
+}
+
+func realtimeParamsKey(query, headers map[string]string) (string, bool) {
+	if len(query) == 0 && len(headers) == 0 {
+		return "", true
+	}
+	raw, err := json.Marshal([]map[string]string{query, headers}, json.Deterministic(true))
 	return string(raw), err == nil
 }

@@ -172,11 +172,11 @@ func (r *BridgedClient) BroadcastChanges() {
 }
 
 func (r *BridgedClient) ReceiveChanges(newSubscription *ClientSubscription, authRecordJson string) {
-	r.receiveChanges(newSubscription, authRecordJson, nil)
+	r.receiveChanges(newSubscription, authRecordJson, loadedAuth{})
 }
 
-// receiveChanges is ReceiveChanges with the auth record already loaded (nil to load it here).
-func (r *BridgedClient) receiveChanges(newSubscription *ClientSubscription, authRecordJson string, authRecord *core.Record) {
+// receiveChanges is ReceiveChanges with the auth record already loaded (the zero value to load it here).
+func (r *BridgedClient) receiveChanges(newSubscription *ClientSubscription, authRecordJson string, auth loadedAuth) {
 	// 1. clientId should not be changed
 	// 2. channelId should not be changed
 	// 3. update subscriptions
@@ -186,6 +186,10 @@ func (r *BridgedClient) receiveChanges(newSubscription *ClientSubscription, auth
 	if newSubscription.AuthRecordRef == "" || newSubscription.AuthCollectionRef == "" {
 		r.Client.Unset(RealtimeClientAuthKey)
 	} else {
+		if auth.isMissing {
+			return // as for a failed lookup below; reported by loadAuthRecords
+		}
+		authRecord := auth.record
 		if authRecord == nil {
 			var err error
 			if authRecordJson != "" {

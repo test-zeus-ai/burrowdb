@@ -27,7 +27,7 @@ Connect to PostgreSQL through pgx instead of opening SQLite files.
 | File | Change |
 | --- | --- |
 | `core/base.go` | Config gains the PostgreSQL URLs (pooled and direct) and the data and logs database names; pool sizes; `PB_RUN_SYSTEM_MIGRATIONS` gate; test app constructor for PostgreSQL |
-| `core/db_connect.go` | `PostgresDBConnectFunc`; exec mode `cache_describe` by default (safe with pgbouncer transaction pooling); `CREATE DATABASE` with C collation from `template0` when allowed (`PB_ALLOW_CREATE_DATABASE`, off for `false`, `0`, `no`, `off`); connection errors redacted |
+| `core/db_connect.go` | `PostgresDBConnectFunc`; exec mode `cache_describe` by default (safe with pgbouncer transaction pooling); `CREATE DATABASE` with C collation from `template0` when allowed (`PB_ALLOW_CREATE_DATABASE`, off for `false`, `0`, `no`, `off`); connection errors redacted; opens the pool with `openPostgres` (`core/db_reset_postgres.go`) |
 | `core/db_url_redact.go` (new) | `RedactDBURL`, `RedactDBError`: hide the password of a connection string in anything printed |
 | `core/db.go`, `core/app.go` | UUIDv7 ids; app interface additions for the above |
 | `pocketbase.go` | Flags and environment defaults for the PostgreSQL settings, `PB_DATA_DIR`, `PB_REALTIME_BRIDGE`; the URL flags default to empty so `--help` never prints a password, and the fallback URL carries no credentials |
@@ -85,10 +85,10 @@ Answer 503 instead of 500 when PostgreSQL or pgbouncer is unreachable.
 
 | File | Change |
 | --- | --- |
-| `../dbx/query.go` | Rewrite backtick-quoted identifiers to double quotes on pgx; retry once, outside transactions, when a cached statement description is stale after a schema change |
+| `../dbx/query.go` | Rewrite backtick-quoted identifiers to double quotes on pgx; retry once, outside transactions, when a cached statement description is stale after a schema change (result columns or parameter types) |
 | `../dbx/model_query.go` | String primary keys read back through `RETURNING` |
 | `tools/search/filter.go`, `core/record_field_resolver.go`, `apis/record_crud.go` | The same request sends the same statement text: fixed multi-match aliases, list rule join aliases derived from the table alias, a fixed name and column order for the create rule's dummy CTE. Upstream uses random names, which defeat pgx's description cache (one more round trip per query, and useful entries evicted) |
-| `core/db_reset_postgres.go` (new) | Reset idle pooled connections after a collection change, restoring the configured idle limit; `IsPostgresApp` and `ResetIdleDBConnections` work through any `App` wrapper |
+| `core/db_reset_postgres.go` (new) | Reset idle pooled connections after a collection change, restoring the configured idle limit; connections in use forget their statements before their next use (`openPostgres`); `IsPostgresApp` and `ResetIdleDBConnections` work through any `App` wrapper |
 
 ## 7. Realtime bridge
 
@@ -98,7 +98,7 @@ Deliver realtime events to subscribers on every replica, not only the one that h
 | --- | --- |
 | `apis/realtime_bridge.go`, `apis/realtime_bridge_delivery.go`, `apis/realtime_bridgedclient.go` (new) | `LISTEN`/`NOTIFY` bridge with the `_realtimeChannels`, `_realtimeClients` and `_realtimeOverflow` tables; heartbeat 5 s, channel valid 20 s; payloads over 7,000 bytes go through the overflow table; 5 ms batching; cluster reloads on collection and settings changes; channel ids at most 48 bytes (long hostnames hashed); a subscription JSON may contain `|`; after a LISTEN reconnect the replica closes its local SSE connections so clients refetch; a full refresh reads the auth records of remote clients in batches of 500 clients, and one that is cut short does not remove the clients it did not get to; the heartbeat waits a second when the database is closed instead of spinning |
 | `apis/realtime.go` | Hook the bridge into subscribe and broadcast; access checks go through `realtimeAccessChecks` |
-| `apis/realtime_access.go` (new) | Equal access checks of one broadcast share one query. The key holds everything a check can read: rule or filter, auth state, query and headers. Answers are never kept for the next write, and errors are not shared |
+| `apis/realtime_access.go` (new) | Equal access checks of one broadcast share one query. The key holds everything a check can read: the rule and the auth state, query and header values it names, or the filter (with the whole request when it can go through a relation, whose list rule may read any of it). Requests that an enrich hook gave a body are checked on their own. Answers are never kept for the next write, and errors are not shared |
 | `tools/subscriptions/client.go` | Stable client ids and raw subscription access for the bridge |
 
 ## 8. Cron guard

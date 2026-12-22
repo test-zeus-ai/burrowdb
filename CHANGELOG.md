@@ -27,6 +27,9 @@ Fewer database round trips, with the same API behaviour.
 
 ### Fixed
 
+- A connection that was in use while a collection changed no longer runs its cached statements with the old column
+  types ("operator does not exist: text = numeric"), in a transaction too. It forgets them before its next use, and
+  outside a transaction such a statement is tried once more.
 - The realtime bridge heartbeat no longer spins on a CPU core while the database is closed.
 - A refresh of the remote realtime clients that is cut short by a connection error no longer drops the clients
   it had not read yet.

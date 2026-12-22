@@ -885,18 +885,14 @@ func isSameAuth(authA, authB *core.Record) bool {
 
 // realtimeMatchesFilter checks if the specified record model satisfies the subscription client-side filter.
 //
-// burrowDB: the API rule part of the upstream realtimeCanAccessRecord is in realtimeAccessChecks.
+// burrowDB: the rest of the upstream realtimeCanAccessRecord (the API rule and the fields that only superusers can filter
+// by) is in realtimeAccessChecks.
 func realtimeMatchesFilter(
 	app core.App,
 	record *core.Record,
 	requestInfo *core.RequestInfo,
 	filter string,
 ) (bool, error) {
-	err := checkForSuperuserOnlyRuleFields(requestInfo)
-	if err != nil {
-		return false, err
-	}
-
 	var exists int
 
 	q := app.ConcurrentDB().Select("(1)").

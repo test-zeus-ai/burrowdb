@@ -3,6 +3,7 @@ package apis
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -410,26 +411,39 @@ const refreshChunkSize = 500
 
 type authRef struct{ collection, record string }
 
+// loadedAuth is the outcome of loading an auth record in a batch. The zero value means: not loaded, look it up.
+type loadedAuth struct {
+	record    *core.Record
+	isMissing bool // its collection does not exist, so there is nothing to look up
+}
+
 // loadAuthRecords reads the auth records of the subscriptions with one query per auth collection. A record that is missing
-// from the result (deleted, or the query failed) is left to ReceiveChanges, which looks it up on its own and reports it.
-func (t *RealtimeBridge) loadAuthRecords(subscriptions []*ClientSubscription) map[authRef]*core.Record {
-	result := map[authRef]*core.Record{}
+// from the result (deleted, or the query failed) is left to receiveChanges, which looks it up on its own and reports it.
+// When the collection does not exist, that would be one useless lookup and log line per client: it is reported here, once.
+func (t *RealtimeBridge) loadAuthRecords(subscriptions []*ClientSubscription) map[authRef]loadedAuth {
+	result := map[authRef]loadedAuth{}
 	ids := map[string][]string{}
 	for _, s := range subscriptions {
 		ref := authRef{s.AuthCollectionRef, s.AuthRecordRef}
 		if _, seen := result[ref]; seen || ref.collection == "" || ref.record == "" {
 			continue
 		}
-		result[ref] = nil
+		result[ref] = loadedAuth{}
 		ids[ref.collection] = append(ids[ref.collection], ref.record)
 	}
 	for collection, recordIds := range ids {
 		records, err := t.app.FindRecordsByIds(collection, recordIds)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading %d auth records of collection %q for bridged clients: %v\n", len(recordIds), collection, err)
+			if errors.Is(err, sql.ErrNoRows) { // the collection; a query without rows is no error
+				for _, id := range recordIds {
+					result[authRef{collection, id}] = loadedAuth{isMissing: true}
+				}
+			}
 			continue
 		}
 		for _, r := range records {
-			result[authRef{collection, r.Id}] = r
+			result[authRef{collection, r.Id}] = loadedAuth{record: r}
 		}
 	}
 	return result
@@ -479,7 +493,8 @@ func (t *RealtimeBridge) heartbeatLoop(ctx context.Context) {
 			fmt.Fprintln(os.Stderr, "Stopping realtime sync heartbeat loop.")
 			return
 		default:
-			if t.app.DB() == nil {
+			db := t.app.DB() // kept for the whole beat: a restore can close the app's database at any moment
+			if db == nil {
 				// Stopped (the context ends the loop) or between two bootstraps (a restore): look again in a moment.
 				select {
 				case <-ctx.Done():
@@ -491,7 +506,7 @@ func (t *RealtimeBridge) heartbeatLoop(ctx context.Context) {
 			// statement, whose winner is undefined), and the upsert reports whether it INSERTED: then another replica
 			// removed this one's channel and clients while it could not heartbeat, and the clients are announced again.
 			var inserted bool
-			err := t.app.DB().NewQuery(`
+			err := db.NewQuery(`
 				WITH
 					ins AS (
 						INSERT INTO "_realtimeChannels" ("channelId", "validUntil")
@@ -525,7 +540,7 @@ func (t *RealtimeBridge) heartbeatLoop(ctx context.Context) {
 			if inserted {
 				t.announceLocalClients()
 			}
-			_, _ = t.app.DB().NewQuery(`DELETE FROM "_realtimeOverflow" WHERE "created" < now() - interval '2 minutes'`).Execute()
+			_, _ = db.NewQuery(`DELETE FROM "_realtimeOverflow" WHERE "created" < now() - interval '2 minutes'`).Execute()
 			// Up to a sixth of the interval, so the replicas do not beat in step; none for the millisecond intervals of tests.
 			jitter := time.Duration(0)
 			if RealtimeHeartbeatEvery >= time.Second {
