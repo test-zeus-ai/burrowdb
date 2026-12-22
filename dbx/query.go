@@ -395,15 +395,21 @@ func (q *Query) retriesStaleDescription() bool {
 }
 
 // IsStaleDescription reports the error PostgreSQL gives when a connection's cached description of a statement no
-// longer matches the table, after a column was added or removed by another connection or replica. The statement is
-// fine and succeeds when described again.
+// longer matches the table, after a column was added, removed or given another type by another connection or replica. The
+// statement is fine and succeeds when described again.
 func IsStaleDescription(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "cached plan must not change result type") ||
-		(strings.Contains(msg, "bind message has") && strings.Contains(msg, "result formats"))
+		(strings.Contains(msg, "bind message has") && strings.Contains(msg, "result formats")) ||
+		// The type of a column that a parameter is compared with or written to changed. A statement that is simply wrong gives these
+		// errors too; it then fails the same way a second time.
+		strings.Contains(msg, "(SQLSTATE 42883)") || // operator does not exist: text = numeric
+		strings.Contains(msg, "(SQLSTATE 42804)") || // column is of type numeric but expression is of type text
+		strings.Contains(msg, "(SQLSTATE 22P02)") || // invalid input syntax for type numeric
+		strings.Contains(msg, "unable to encode") // the driver cannot write the value as the old type
 }
 
 // replacePlaceholders converts a list of named parameters into a list of anonymous parameters.

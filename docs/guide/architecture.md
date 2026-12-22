@@ -64,7 +64,8 @@ Without a pooler, set only `BURROW_POSTGRES_URL`; the direct URL falls back to i
 The engine sets `default_query_exec_mode=cache_describe` unless the URL names a mode. After a column is
 added, a pooled connection can still hold the old description of a statement; dbx sends such a
 statement once more outside a transaction, the engine closes idle connections when a collection
-changes, and the migrate step asks pgbouncer to `RECONNECT` (see below).
+changes and makes busy ones forget their statements before the next use (`DEALLOCATE ALL`, which needs
+pgbouncer 1.22 or later), and the migrate step asks pgbouncer to `RECONNECT` (see below).
 
 **Outages.** When PostgreSQL or pgbouncer cannot be reached, the API answers **503** rather than a
 misleading 400 or 404, and the request log keeps the status the client saw. Record list and view reads
@@ -125,8 +126,11 @@ connects them:
 - Subscriptions are stored in `_realtimeClients`, so a client can connect to one replica and send its
   `POST /api/realtime` subscription request to another.
 - When a record changes, the replica that made the change sends the event with `NOTIFY` to the
-  replicas whose clients may want it. Each replica checks API rules for its own clients, exactly as
-  PocketBase does.
+  replicas whose clients may want it. API rules and client filters are checked for every subscriber, as
+  in PocketBase, but equal checks share one query per write. A rule that does not use `@request.*` costs
+  one query however many clients are subscribed; a rule on `@request.auth` costs one per user. A client
+  filter on the record's own fields costs one query for everyone who uses it; one that goes through a
+  relation is checked once per user and set of subscription options.
 - Payloads over 7,000 bytes go through the `_realtimeOverflow` table; outgoing messages are batched
   (5 ms window); each local client has a bounded queue, and a client that does not take a message
   within 10 s is dropped and reconnects.

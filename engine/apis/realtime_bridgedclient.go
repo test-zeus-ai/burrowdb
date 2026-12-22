@@ -172,6 +172,11 @@ func (r *BridgedClient) BroadcastChanges() {
 }
 
 func (r *BridgedClient) ReceiveChanges(newSubscription *ClientSubscription, authRecordJson string) {
+	r.receiveChanges(newSubscription, authRecordJson, loadedAuth{})
+}
+
+// receiveChanges is ReceiveChanges with the auth record already loaded (the zero value to load it here).
+func (r *BridgedClient) receiveChanges(newSubscription *ClientSubscription, authRecordJson string, auth loadedAuth) {
 	// 1. clientId should not be changed
 	// 2. channelId should not be changed
 	// 3. update subscriptions
@@ -181,19 +186,24 @@ func (r *BridgedClient) ReceiveChanges(newSubscription *ClientSubscription, auth
 	if newSubscription.AuthRecordRef == "" || newSubscription.AuthCollectionRef == "" {
 		r.Client.Unset(RealtimeClientAuthKey)
 	} else {
-		var authRecord *core.Record
-		var err error
-		if authRecordJson != "" {
-			authRecord, err = AuthRecordFromJson(r.bridge.App(), newSubscription.AuthCollectionRef, authRecordJson)
-		} else {
-			// Full refresh (replica start/restart, LISTEN reconnect) has no auth JSON in hand: load the
-			// current record. Without this the remote client silently becomes anonymous on that replica
-			// and every rule-protected event is dropped for it until it re-subscribes.
-			authRecord, err = r.bridge.App().FindRecordById(newSubscription.AuthCollectionRef, newSubscription.AuthRecordRef)
+		if auth.isMissing {
+			return // as for a failed lookup below; reported by loadAuthRecords
 		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error resolving auth record of bridged client:", err)
-			return
+		authRecord := auth.record
+		if authRecord == nil {
+			var err error
+			if authRecordJson != "" {
+				authRecord, err = AuthRecordFromJson(r.bridge.App(), newSubscription.AuthCollectionRef, authRecordJson)
+			} else {
+				// Full refresh (replica start/restart, LISTEN reconnect) has no auth JSON in hand: load the
+				// current record. Without this the remote client silently becomes anonymous on that replica
+				// and every rule-protected event is dropped for it until it re-subscribes.
+				authRecord, err = r.bridge.App().FindRecordById(newSubscription.AuthCollectionRef, newSubscription.AuthRecordRef)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Error resolving auth record of bridged client:", err)
+				return
+			}
 		}
 		r.Client.Set(RealtimeClientAuthKey, authRecord)
 	}
