@@ -8,6 +8,13 @@ All notable changes to burrowDB are listed here. The format follows
 
 Fewer database round trips, with the same API behaviour.
 
+### Security
+
+- pgbouncer 1.26.2 (from 1.24.1) in the compose stack and the Helm chart. It fixes several CVEs, among them
+  CVE-2026-145683, which let a client run SQL as another user in transaction pooling, the mode burrowDB uses.
+- vite 8.2.6 for the dashboard sources. The flaw (GHSA-p4f5-76q4-ffq7) is in the development server only; the
+  dashboard in the binary is not affected.
+
 ### Changed
 
 - Realtime: one write no longer runs an access query per subscriber. Subscribers whose API rule or filter
@@ -16,6 +23,7 @@ Fewer database round trips, with the same API behaviour.
   joins that apply another collection's list rule), so its cached description is reused.
 - A replica that starts or reconnects loads the auth records of remote realtime clients in batches instead
   of one query per client.
+- Dependencies: Alpine 3.25, newer `golang.org/x` modules, MCP Go SDK 1.9.1.
 
 ### Fixed
 

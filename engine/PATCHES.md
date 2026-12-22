@@ -133,6 +133,8 @@ The upstream test suite runs against PostgreSQL. Tests that cannot pass there ar
 | `tests/data/*.pg-dump.sql` (new) | The upstream test data as PostgreSQL dumps |
 | `core/testdata/golden_*`, `core/filter_differential_test.go`, `core/golden_behaviour_test.go` (new) | Results checked against stock SQLite PocketBase |
 | `tests/issues/*` (new) | Regression tests for issues found during the port |
+| `tools/filesystem/thumb_palette_test.go` (new) | The TIFF decoder rejects the file behind GHSA-q7pp-wcgr-pffx, which `imaging` has no fix for |
+| `ui/package.json`, `ui/package-lock.json` | vite 8.2.6 (GHSA-p4f5-76q4-ffq7); `ui/dist` is still the upstream build |
 | Many `*_test.go` | Expectations adjusted for PostgreSQL SQL text, ordering and types |
 | `Makefile` | A `build-frontend` target for the dashboard |
 
