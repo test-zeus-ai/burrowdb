@@ -4,8 +4,10 @@ import (
 	cryptoRand "crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -297,6 +299,10 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 
 			dummyRandomPart := "__pb_create__" + security.PseudorandomString(6)
 
+			// burrowDB: the name of the dummy CTE and the order of its columns do not change between requests, so that the
+			// statement text repeats and the driver's description cache can work (see multiMatchAlias in tools/search)
+			dummyNamePart := "__pb_create__" + security.SHA256(collection.Id)[:6]
+
 			// set an id if it doesn't have already
 			// (the value doesn't matter; it is used only to minimize the breaking changes with earlier versions)
 			if dummyRecord.Id == "" {
@@ -315,7 +321,8 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			dummyParams := make(dbx.Params, len(dummyExport))
 			selects := make([]string, 0, len(dummyExport))
 			var param string
-			for k, v := range dummyExport {
+			for _, k := range slices.Sorted(maps.Keys(dummyExport)) {
+				v := dummyExport[k]
 				k = inflector.Columnify(k) // columnify is just as extra measure in case of custom fields
 				param = "__pb_create__" + k
 				dummyParams[param] = v
@@ -340,7 +347,7 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			// shallow clone the current collection
 			dummyCollection := *collection
 			dummyCollection.Id += dummyRandomPart
-			dummyCollection.Name += inflector.Columnify(dummyRandomPart)
+			dummyCollection.Name += inflector.Columnify(dummyNamePart)
 
 			withFrom := fmt.Sprintf("WITH {{%s}} as (SELECT %s)", dummyCollection.Name, strings.Join(selects, ","))
 

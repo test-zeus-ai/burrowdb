@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -348,7 +349,7 @@ func (t *RealtimeBridge) fullRefreshSubscriptions() {
 		fmt.Fprintln(os.Stderr, "Error loading subscriptions:", err)
 		return
 	}
-	defer rows.Close()
+	defer rows.Close() // no-op after the explicit Close below
 
 	clientsToRemove := make(map[string]any)
 	for _, c := range t.app.SubscriptionsBroker().Clients() {
@@ -357,6 +358,7 @@ func (t *RealtimeBridge) fullRefreshSubscriptions() {
 		}
 	}
 
+	var subscriptions []*ClientSubscription
 	for rows.Next() {
 		var subscription ClientSubscription
 		err := rows.Scan(
@@ -373,16 +375,64 @@ func (t *RealtimeBridge) fullRefreshSubscriptions() {
 			fmt.Fprintln(os.Stderr, "Error scanning subscription:", err)
 			continue
 		}
-		client, ok := t.bridgedClientFor(&subscription)
-		if !ok {
-			continue
+		subscriptions = append(subscriptions, &subscription)
+	}
+	if err := rows.Err(); err != nil {
+		// The list is incomplete: a client that is missing from it may still be connected.
+		fmt.Fprintln(os.Stderr, "Error loading subscriptions:", err)
+		clear(clientsToRemove)
+	}
+	// give the connection back before loading the auth records
+	rows.Close()
+
+	for chunk := range slices.Chunk(subscriptions, refreshChunkSize) {
+		authRecords := t.loadAuthRecords(chunk)
+		for _, subscription := range chunk {
+			client, ok := t.bridgedClientFor(subscription)
+			if !ok {
+				continue
+			}
+			if c, ok := client.(*BridgedClient); ok {
+				c.receiveChanges(subscription, "", authRecords[authRef{subscription.AuthCollectionRef, subscription.AuthRecordRef}])
+			} else {
+				client.ReceiveChanges(subscription, "")
+			}
+			delete(clientsToRemove, client.Id())
 		}
-		client.ReceiveChanges(&subscription, "")
-		delete(clientsToRemove, client.Id())
 	}
 	for clientId := range clientsToRemove {
 		t.app.SubscriptionsBroker().Unregister(clientId)
 	}
+}
+
+// refreshChunkSize is how many remote clients a full refresh applies at a time. Their auth records are read just before.
+const refreshChunkSize = 500
+
+type authRef struct{ collection, record string }
+
+// loadAuthRecords reads the auth records of the subscriptions with one query per auth collection. A record that is missing
+// from the result (deleted, or the query failed) is left to ReceiveChanges, which looks it up on its own and reports it.
+func (t *RealtimeBridge) loadAuthRecords(subscriptions []*ClientSubscription) map[authRef]*core.Record {
+	result := map[authRef]*core.Record{}
+	ids := map[string][]string{}
+	for _, s := range subscriptions {
+		ref := authRef{s.AuthCollectionRef, s.AuthRecordRef}
+		if _, seen := result[ref]; seen || ref.collection == "" || ref.record == "" {
+			continue
+		}
+		result[ref] = nil
+		ids[ref.collection] = append(ids[ref.collection], ref.record)
+	}
+	for collection, recordIds := range ids {
+		records, err := t.app.FindRecordsByIds(collection, recordIds)
+		if err != nil {
+			continue
+		}
+		for _, r := range records {
+			result[authRef{collection, r.Id}] = r
+		}
+	}
+	return result
 }
 
 func (t *RealtimeBridge) mustCreateTables() {
@@ -430,8 +480,12 @@ func (t *RealtimeBridge) heartbeatLoop(ctx context.Context) {
 			return
 		default:
 			if t.app.DB() == nil {
-				fmt.Fprintln(os.Stderr, "App is not initialized or stopped, stopping realtime sync heartbeat loop.")
-				break
+				// Stopped (the context ends the loop) or between two bootstraps (a restore): look again in a moment.
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Second):
+				}
+				continue
 			}
 			// The caller's own channel is never among the deleted ones (a lapsed row would be deleted and upserted by one
 			// statement, whose winner is undefined), and the upsert reports whether it INSERTED: then another replica

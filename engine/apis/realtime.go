@@ -2,6 +2,7 @@ package apis
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -649,6 +650,9 @@ func realtimeBroadcastRecord(app core.App, action string, record *core.Record, d
 		accessCheckApp = optAccessCheckApp[0]
 	}
 
+	// burrowDB: equal checks of this broadcast share one query
+	accessChecks := newRealtimeAccessChecks(accessCheckApp, record)
+
 	for _, chunk := range chunks {
 		group.Go(routine.SafeWrap(func() error {
 			var clientAuth *core.Record
@@ -674,7 +678,7 @@ func realtimeBroadcastRecord(app core.App, action string, record *core.Record, d
 							Auth:    clientAuth,
 						}
 
-						if !realtimeCanAccessRecord(accessCheckApp, record, requestInfo, rule) {
+						if !accessChecks.canAccess(requestInfo, rule) {
 							continue
 						}
 
@@ -718,7 +722,7 @@ func realtimeBroadcastRecord(app core.App, action string, record *core.Record, d
 							// for auth owner, superuser or manager
 							if collection.IsAuth() {
 								if isSameAuth(clientAuth, cleanRecord) ||
-									realtimeCanAccessRecord(accessCheckApp, cleanRecord, requestInfo, collection.ManageRule) {
+									accessChecks.canAccess(requestInfo, collection.ManageRule) {
 									cleanRecord.IgnoreEmailVisibility(true)
 								}
 							}
@@ -879,29 +883,18 @@ func isSameAuth(authA, authB *core.Record) bool {
 	return authA.Id == authB.Id && authA.Collection().Id == authB.Collection().Id
 }
 
-// realtimeCanAccessRecord checks if the subscription client has access to the specified record model.
-func realtimeCanAccessRecord(
+// realtimeMatchesFilter checks if the specified record model satisfies the subscription client-side filter.
+//
+// burrowDB: the API rule part of the upstream realtimeCanAccessRecord is in realtimeAccessChecks.
+func realtimeMatchesFilter(
 	app core.App,
 	record *core.Record,
 	requestInfo *core.RequestInfo,
-	accessRule *string,
-) bool {
-	// check the access rule
-	// ---
-	if ok, _ := app.CanAccessRecord(record, requestInfo, accessRule); !ok {
-		return false
-	}
-
-	// check the subscription client-side filter (if any)
-	// ---
-	filter := requestInfo.Query[search.FilterQueryParam]
-	if filter == "" {
-		return true // no further checks needed
-	}
-
+	filter string,
+) (bool, error) {
 	err := checkForSuperuserOnlyRuleFields(requestInfo)
 	if err != nil {
-		return false
+		return false, err
 	}
 
 	var exists int
@@ -913,17 +906,20 @@ func realtimeCanAccessRecord(
 	resolver := core.NewRecordFieldResolver(app, record.Collection(), requestInfo, false)
 	expr, err := search.FilterData(filter).BuildExpr(resolver)
 	if err != nil {
-		return false
+		return false, err
 	}
 
 	q.AndWhere(expr)
 
 	err = resolver.UpdateQuery(q)
 	if err != nil {
-		return false
+		return false, err
 	}
 
 	err = q.Limit(1).Row(&exists)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
 
-	return err == nil && exists > 0
+	return exists > 0, nil
 }

@@ -6,6 +6,23 @@ All notable changes to burrowDB are listed here. The format follows
 
 ## [Unreleased]
 
+Fewer database round trips, with the same API behaviour.
+
+### Changed
+
+- Realtime: one write no longer runs an access query per subscriber. Subscribers whose API rule or filter
+  check has the same inputs share one query for that write.
+- The same request now sends PostgreSQL the same statement text (create rules, multi-match filters, and
+  joins that apply another collection's list rule), so its cached description is reused.
+- A replica that starts or reconnects loads the auth records of remote realtime clients in batches instead
+  of one query per client.
+
+### Fixed
+
+- The realtime bridge heartbeat no longer spins on a CPU core while the database is closed.
+- A refresh of the remote realtime clients that is cut short by a connection error no longer drops the clients
+  it had not read yet.
+
 ## [0.1.2] - 2026-12-05
 
 Cron jobs get stronger guarantees against running twice.

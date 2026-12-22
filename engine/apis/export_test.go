@@ -1,6 +1,10 @@
 package apis
 
-import "time"
+import (
+	"time"
+
+	"github.com/pocketbase/pocketbase/core"
+)
 
 // SetBridgeTimingForTest shortens the realtime bridge's timers and returns the function that puts them back.
 func SetBridgeTimingForTest(heartbeat, validFor, sendTimeout, liveness time.Duration) (restore func()) {
@@ -18,4 +22,15 @@ func SetReadRetryBudgetForTest(d time.Duration) (restore func()) {
 	old := ReadRetryBudget
 	ReadRetryBudget = d
 	return func() { ReadRetryBudget = old }
+}
+
+// RefreshSubscriptionsForTest reloads the remote realtime clients of app's bridge.
+func RefreshSubscriptionsForTest(app core.App) {
+	app.Store().Get(RealtimeBridgeInstanceKey).(*RealtimeBridge).fullRefreshSubscriptions()
+}
+
+// NewRealtimeAccessAnswerForTest returns a function that asks the same access question again and again.
+func NewRealtimeAccessAnswerForTest() func(check func() (bool, error)) bool {
+	c := newRealtimeAccessChecks(nil, nil)
+	return func(check func() (bool, error)) bool { return c.answer(realtimeAccessKey{}, check) }
 }

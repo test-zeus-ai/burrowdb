@@ -125,8 +125,10 @@ connects them:
 - Subscriptions are stored in `_realtimeClients`, so a client can connect to one replica and send its
   `POST /api/realtime` subscription request to another.
 - When a record changes, the replica that made the change sends the event with `NOTIFY` to the
-  replicas whose clients may want it. Each replica checks API rules for its own clients, exactly as
-  PocketBase does.
+  replicas whose clients may want it. API rules and client filters are checked for every subscriber, as
+  in PocketBase, but equal checks share one query per write. A rule that does not use `@request.*` costs
+  one query however many clients are subscribed; a rule on `@request.auth` costs one per user. Client
+  filters are checked once per user and set of subscription options.
 - Payloads over 7,000 bytes go through the `_realtimeOverflow` table; outgoing messages are batched
   (5 ms window); each local client has a bounded queue, and a client that does not take a message
   within 10 s is dropped and reconnects.
